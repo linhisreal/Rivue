@@ -52,3 +52,30 @@ type WatchOptions = {
 	flush: ("pre" | "post" | "sync")?, -- Flush timing: "pre" (before render), "post" (after render), "sync" (immediate)
 }
 
+type WatchStopHandle = () -> ()
+
+-- Module imports
+local scheduler = require(script.Parent:WaitForChild("scheduler")) :: any
+local debugModule = require(script.Parent:WaitForChild("debug"))
+local utils = require(script.Parent:WaitForChild("utils"))
+local RunService = game:GetService("RunService")
+
+-- CRITICAL: Do NOT use weak keys for depMap - the raw table must stay in memory
+-- or trigger() won't find dependencies after garbage collection
+-- CRITICAL: Do NOT use weak keys for depMap - the raw table must stay in memory
+-- or trigger() won't find dependencies after garbage collection
+local depMap: { [any]: { [any]: Dep } } = {}
+local effectStack: { Effect } = {}
+local activeEffect: Effect? = nil
+
+-- Effect scope management for grouping effects and batch cleanup
+type EffectScope = {
+	active: boolean,
+	effects: { Effect },
+	cleanups: { () -> () },
+	scopes: { EffectScope },
+	parent: EffectScope?,
+	run: <T>(self: EffectScope, fn: () -> T) -> T?,
+	stop: (self: EffectScope) -> (),
+}
+
