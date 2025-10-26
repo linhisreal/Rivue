@@ -876,3 +876,41 @@ local function customRef<T>(
 	}) :: any
 end
 
+return {
+	-- Core reactive primitives
+	reactive = reactive,
+	shallowReactive = shallowReactive,
+	ref = ref,
+	shallowRef = shallowRef,
+	readonly = readonly,
+
+	-- Computed values
+	computed = computed,
+
+	-- Watchers and effects
+	watch = watch,
+	watchEffect = watchEffect,
+	effect = effect,
+
+	-- Type checking utilities
+	isRef = isRef,
+	isReactive = isReactive,
+	isReadonly = isReadonly,
+	isProxy = isProxy,
+
+	-- Conversion utilities
+	unref = unref,
+	toRef = toRef,
+	toRefs = toRefs,
+	toRaw = toRaw,
+
+	-- Advanced features
+	markRaw = markRaw,
+	triggerRef = triggerRef,
+	customRef = customRef,
+
+	-- Effect scope system
+	effectScope = effectScope,
+	getCurrentScope = getCurrentScope,
+	onScopeDispose = onScopeDispose,
+}
