@@ -661,3 +661,230 @@ local function unmountVNode(vnode, poolOpt)
 
 	clearVNodeConns(vnode)
 
+	-- Clear template ref if present
+	if vnode.props and vnode.props.ref and type(vnode.props.ref) == "table" and vnode.props.ref._is_ref then
+		vnode.props.ref.value = nil
+	end
+
+	if type(vnode.type) == "table" and vnode.type.__is_component then
+		local inst = vnode._instance
+
+		if inst then
+			-- Clear template ref before unmounting
+			if vnode.props and vnode.props.ref and type(vnode.props.ref) == "table" and vnode.props.ref._is_ref then
+				vnode.props.ref.value = nil
+			end
+
+			-- Stop the render effect to prevent further updates
+			if (inst :: any)._renderEffect then
+				((inst :: any)._renderEffect :: any):stop();
+				(inst :: any)._renderEffect = nil
+			end
+
+			inst:runBeforeUnmount()
+			inst:runUnmounted()
+
+			if inst.subTree then
+				unmountVNode(inst.subTree, poolOpt)
+			end
+
+			(vnode :: any)._instance = nil
+		end
+	else
+		if vnode.props and vnode.props.transition and vnode.props.transition.leave then
+			pcall(function()
+				runTransition(vnode.el, vnode.props.transition, "leave")
+			end)
+		end
+
+		if vnode.children then
+			for _, c in ipairs(vnode.children) do
+				if type(c) == "table" then
+					unmountVNode(c, poolOpt)
+				end
+			end
+		end
+
+		if vnode.el and vnode.el.Destroy then
+			if poolOpt and poolOpt.usePool and vnode.el.ClassName and vnode.el.ClassName ~= "ScreenGui" then
+				clearVNodeConns(vnode)
+				Pool.release(vnode.el)
+			else
+				pcall(function()
+					vnode.el:Destroy()
+				end)
+			end
+
+			vnode.el = nil
+		end
+	end
+end
+
+--- Finds a child Instance by its key attribute
+--- @param parent Instance -- Parent Instance to search in
+--- @param key any -- Key value to find
+--- @return Instance? -- Found Instance or nil
+local function findChildByKey(parent: Instance, key: any): Instance?
+	for _, c in ipairs(parent:GetChildren()) do
+		local ok, v = pcall(function()
+			return c:GetAttribute("__vkey")
+		end)
+
+		if ok and v == key then
+			return c :: Instance
+		end
+	end
+	return nil
+end
+
+--- Checks if parent has a UILayout component (affects manual positioning)
+--- @param parent Instance? -- Parent Instance to check
+--- @return boolean -- True if UILayout found
+local function parentHasUILayout(parent: Instance?): boolean
+	if not parent then
+		return false
+	end
+	for _, c in ipairs(parent:GetChildren()) do
+		if c:IsA("UIListLayout") or c:IsA("UIGridLayout") then
+			return true
+		end
+	end
+
+	return false
+end
+
+--- Renders large lists in parallel using Parallel Luau (task.desynchronize/synchronize)
+--- Useful for CPU-intensive rendering operations (1000+ elements)
+--- @param items any -- Array of items to render
+--- @param renderFn function -- Render function (item, index) -> VNode
+--- @param parent Instance -- Parent container
+--- @param poolOpt any -- Pool options
+--- @param threshold number? -- Minimum items to enable parallel (default: 500)
+local function patchChildrenParallel(items: any, renderFn: any, parent: Instance, poolOpt: any, threshold: number?)
+	local itemCount = #items
+	local minThreshold = threshold or 500
+
+	-- Only use parallel rendering for large lists
+	if itemCount < minThreshold then
+		-- Use regular synchronous rendering for small lists
+		for i, item in ipairs(items) do
+			local vnode = renderFn(item, i)
+			if vnode then
+				patch(nil, vnode, parent, poolOpt)
+			end
+		end
+		return
+	end
+
+	-- Parallel rendering for large lists
+	-- Split work into chunks to avoid blocking
+	local chunkSize = math.ceil(itemCount / 4) -- 4 parallel workers
+
+	for chunkStart = 1, itemCount, chunkSize do
+		task.desynchronize() -- Enter parallel mode
+
+		local chunkEnd = math.min(chunkStart + chunkSize - 1, itemCount)
+		local vnodes = {}
+
+		-- Build VNodes in parallel (CPU-intensive work)
+		for i = chunkStart, chunkEnd do
+			local item = items[i]
+			local vnode = renderFn(item, i)
+			if vnode then
+				table.insert(vnodes, vnode)
+			end
+		end
+
+		task.synchronize() -- Return to main thread
+
+		-- Mount VNodes on main thread (must be synchronous for Roblox API)
+		for _, vnode in ipairs(vnodes) do
+			patch(nil, vnode, parent, poolOpt)
+		end
+	end
+end
+
+--- Patches keyed children using efficient diffing algorithm
+--- @param oldChildren any -- Previous VNode children
+--- @param newChildren any -- New VNode children
+--- @param parent Instance -- Parent Instance
+--- @param poolOpt any -- Pool options
+--- @return
+local function patchKeyedChildren(oldChildren: any, newChildren: any, parent: Instance, poolOpt: any)
+	oldChildren = oldChildren or {}
+	newChildren = newChildren or {}
+
+	local oldMap = {}
+
+	for _, oc in ipairs(oldChildren) do
+		local k = (type(oc) == "table" and oc.key) or nil
+
+		if k then
+			oldMap[k] = oc
+		end
+	end
+
+	local useLayout = parentHasUILayout(parent)
+
+	for i, nc in ipairs(newChildren) do
+		local k = (type(nc) == "table" and nc.key) or nil
+
+		if k then
+			local oc = oldMap[k]
+
+			if oc then
+				patch(oc, nc, parent, poolOpt)
+				oldMap[k] = nil
+			else
+				local found = findChildByKey(parent, k)
+
+				if found then
+					local placeholder = { type = found.ClassName, el = found, props = {}, children = {}, key = k }
+					patch(placeholder, nc, parent, poolOpt)
+				else
+					patch(nil, nc, parent, poolOpt)
+				end
+			end
+
+			if useLayout and nc.el and nc.el.LayoutOrder ~= i then
+				pcall(function()
+					nc.el.LayoutOrder = i
+				end)
+			end
+		else
+			local oc = oldChildren[i]
+			patch(oc, nc, parent, poolOpt)
+		end
+	end
+
+	for _, v in pairs(oldMap) do
+		if v then
+			unmountVNode(v, poolOpt)
+		end
+	end
+end
+
+--- Patches properties on an Instance by diffing old and new props
+--- @param el any -- Instance to patch
+--- @param oldProps any -- Previous props
+--- @param newProps any -- New props
+--- @param vnode any -- VNode containing state
+--- @return
+local function patchProps(el, oldProps, newProps, vnode)
+	oldProps = oldProps or {}
+	newProps = newProps or {}
+
+	-- Handle ref prop changes
+	local oldRef = (oldProps :: any).ref
+	local newRef = (newProps :: any).ref
+
+	if oldRef and oldRef._is_ref and oldRef ~= newRef then
+		-- Clear old ref
+		oldRef.value = nil
+	end
+
+	if newRef and newRef._is_ref then
+		-- Set new ref
+		newRef.value = el
+	end
+
