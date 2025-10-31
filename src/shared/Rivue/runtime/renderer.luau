@@ -174,3 +174,243 @@ local Pool = require(script.Parent:WaitForChild("pool"))
 local _utils = require(script.Parent:WaitForChild("utils"))
 local directives = require(script.Parent:WaitForChild("directives"))
 
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local debugModule = require(script.Parent:WaitForChild("debug"))
+
+local eventAlias: { [string]: { string } } = {
+	onClick = { "Activated", "MouseButton1Click" },
+	onActivated = { "Activated" },
+	onMouseButton1Click = { "MouseButton1Click" },
+	onTouched = { "Touched" },
+}
+
+-- Event signal cache to reduce reflection overhead
+local eventSignalCache: { [string]: { [string]: string? } } = {}
+
+local _isString = function(x)
+	return type(x) == "string"
+end
+
+local _isFunction = function(x)
+	return type(x) == "function"
+end
+
+local _isTable = function(x)
+	return type(x) == "table"
+end
+
+local classPropCache = {}
+--- Checks if an Instance class has a specific property (cached)
+--- @param inst any -- Instance to check
+--- @param prop any -- Property name
+--- @return boolean -- True if property exists
+local function classHasProp(inst, prop)
+	if not inst or not inst.ClassName then
+		return false
+	end
+
+	local cn = inst.ClassName
+	classPropCache[cn] = classPropCache[cn] or {}
+	local cache = classPropCache[cn]
+
+	if cache[prop] ~= nil then
+		return cache[prop]
+	end
+
+	local ok, has = pcall(function()
+		return inst[prop] ~= nil
+	end)
+
+	cache[prop] = ok and has
+	return cache[prop]
+end
+
+--- Attempts to get an RBXScriptSignal from an Instance
+--- @param inst Instance -- Instance to get signal from
+--- @param evName string -- Signal/event name
+--- @return RBXScriptSignal? -- Signal if found, nil otherwise
+local function tryGetSignal(inst: Instance, evName: string): RBXScriptSignal?
+	if (inst :: any)[evName] and typeof((inst :: any)[evName]) == "RBXScriptSignal" then
+		return (inst :: any)[evName]
+	end
+
+	local ok, signal = pcall(function()
+		return inst:GetPropertyChangedSignal(evName)
+	end)
+
+	if ok and signal then
+		return signal :: RBXScriptSignal
+	end
+
+	return nil
+end
+
+--- Connects an event handler to an Instance event with aliasing support
+--- @param inst Instance -- Instance to connect to
+--- @param propName string -- Event prop name (e.g., 'onClick')
+--- @param handler (...any) -> () -- Event handler function
+--- @return RBXScriptConnection? -- Connection if successful, nil otherwise
+local function connectEvent(inst: Instance, propName: string, handler: (...any) -> ()): RBXScriptConnection?
+	if type(propName) ~= "string" or type(handler) ~= "function" then
+		return nil
+	end
+
+	local className = inst.ClassName
+
+	-- Check cache first
+	if not eventSignalCache[className] then
+		eventSignalCache[className] = {}
+	end
+
+	local classCache = eventSignalCache[className]
+
+	-- If we've cached the signal name for this prop on this class, use it directly
+	if classCache[propName] then
+		local cachedSignalName = classCache[propName]
+		if cachedSignalName then
+			local signal = tryGetSignal(inst, cachedSignalName)
+			if signal then
+				return signal:Connect(function(...)
+					pcall(handler, ...)
+				end)
+			end
+		end
+		-- If cache says nil, we already tried and failed
+		return nil
+	end
+
+	local aliases = eventAlias[propName]
+	local names: { string } = {}
+
+	if aliases then
+		for _, n in ipairs(aliases) do
+			table.insert(names, n)
+		end
+	else
+		local eventName = propName:match("^on(.+)")
+		if eventName then
+			table.insert(names, eventName)
+			table.insert(names, eventName:sub(1, 1):upper() .. eventName:sub(2))
+		end
+	end
+
+	for _, evName in ipairs(names) do
+		local signal = tryGetSignal(inst, evName)
+		if signal then
+			-- Cache the successful signal name
+			classCache[propName] = evName
+			return signal:Connect(function(...)
+				pcall(handler, ...)
+			end)
+		end
+	end
+
+	-- Cache that we couldn't find a signal
+	classCache[propName] = nil
+	return nil
+end
+
+--- Sets a property on an Instance, handling events, directives, and special cases
+--- @param inst any -- Instance to set property on
+--- @param key any -- Property key
+--- @param value any -- Property value
+--- @param vnode any -- VNode containing connection/directive state
+--- @return
+local function setProp(inst, key, value, vnode)
+	vnode._conns = vnode._conns or {}
+	vnode._dirs = vnode._dirs or {}
+
+	if key == "__directives" and type(value) == "table" then
+		for _, d in ipairs(value) do
+			local hook = directives.get(d.name)
+
+			if hook and hook.mounted and inst then
+				local res = hook.mounted(inst, d.value)
+				vnode._dirs[d.name] = res
+			end
+		end
+
+		return
+	end
+
+	if type(key) == "string" and key:sub(1, 2) == "on" and type(value) == "function" then
+		if vnode._conns[key] and vnode._conns[key].Disconnect then
+			pcall(function()
+				vnode._conns[key]:Disconnect()
+			end)
+
+			vnode._conns[key] = nil
+		end
+
+		if key == "onTextChanged" then
+			local ok, conn = pcall(function()
+				return inst:GetPropertyChangedSignal("Text"):Connect(function()
+					pcall(value, inst.Text)
+				end)
+			end)
+
+			if ok and conn then
+				vnode._conns[key] = conn
+				return
+			end
+		end
+
+		local conn = connectEvent(inst, key, value)
+
+		if conn then
+			vnode._conns[key] = conn
+			return
+		end
+
+		if classHasProp(inst, key) and type(inst[key]) == "function" then
+			pcall(function()
+				inst[key](inst, value)
+			end)
+
+			return
+		end
+
+		return
+	end
+
+	if classHasProp(inst, key) then
+		local ok, err = pcall(function()
+			inst[key] = value
+		end)
+
+		if not ok then
+			debugModule.log("Renderer", "Failed to set prop " .. tostring(key) .. ": " .. tostring(err))
+		end
+
+		return
+	end
+
+	local k2 = key:sub(1, 1):upper() .. key:sub(2)
+
+	if classHasProp(inst, k2) then
+		local ok, err = pcall(function()
+			inst[k2] = value
+		end)
+
+		if not ok then
+			debugModule.log("Renderer", "Failed to set prop " .. tostring(k2) .. ": " .. tostring(err))
+		end
+
+		return
+	end
+
+	if
+		(key == "text" or key == "Text") and (inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox"))
+	then
+		inst.Text = value
+		return
+	end
+
+	-- Avoid referencing global _G; use Studio mode warnings instead
+	if RunService and RunService:IsStudio() then
+		debugModule.log("Renderer", "Unknown prop", { key = key, className = inst.ClassName or "Instance" })
+	end
+end
+
