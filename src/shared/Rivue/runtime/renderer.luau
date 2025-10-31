@@ -888,3 +888,214 @@ local function patchProps(el, oldProps, newProps, vnode)
 		newRef.value = el
 	end
 
+	for k, _ in pairs(oldProps) do
+		if newProps[k] == nil then
+			if type(k) == "string" and k:sub(1, 2) == "on" then
+				if vnode._conns and vnode._conns[k] and vnode._conns[k].Disconnect then
+					pcall(function()
+						vnode._conns[k]:Disconnect()
+					end)
+
+					vnode._conns[k] = nil
+				end
+			else
+				if classHasProp(el, k) then
+					pcall(function()
+						el[k] = nil
+					end)
+				end
+			end
+		end
+	end
+
+	for k, v in pairs(newProps) do
+		-- Only update props that actually changed (event handlers no longer need special treatment)
+		if oldProps[k] ~= v and k ~= "key" and k ~= "ref" and k ~= "transition" and k ~= "__directives" then
+			setProp(el, k, v, vnode)
+		end
+	end
+end
+
+--- Main patch function that diffs and updates the DOM tree
+--- @param oldVNode any -- Previous VNode tree
+--- @param newVNode any -- New VNode tree
+--- @param container Instance -- Parent container
+--- @param poolOpt any -- Pool options
+--- @return
+function patch(oldVNode: any, newVNode: any, container: Instance, poolOpt: any)
+	-- Profile patch operations for performance monitoring
+	if _utils.profiler.active then
+		local patchType = "update"
+		if oldVNode == nil then
+			patchType = "mount"
+		elseif newVNode == nil then
+			patchType = "unmount"
+		end
+		_utils.profiler:start("patch_" .. patchType)
+	end
+
+	if newVNode == nil then
+		unmountVNode(oldVNode, poolOpt)
+		if _utils.profiler.active then
+			_utils.profiler:stop("patch_unmount")
+		end
+		return
+	end
+	if oldVNode == nil then
+		local nv = newVNode :: any
+		if type(nv.type) == "table" and nv.type.__name == "Teleport" then
+			local target = nv.props and nv.props.to
+
+			if type(target) == "function" then
+				target = target()
+			end
+
+			if target and target.Parent ~= nil then
+				for _, child in ipairs(nv.children or {}) do
+					patch(nil, child, target, poolOpt)
+				end
+			end
+			return
+		end
+
+		if type(nv.type) == "table" and nv.type.__is_component then
+			local inst = componentAPI.createComponentInstance(nv :: any, nil)
+			nv._instance = inst
+			inst:setupComponent()
+			inst:runBeforeMount()
+
+			-- Wrap render in a reactive effect so it re-runs when dependencies change
+			-- Create a deduplicated job queue for this specific component to batch updates
+			local pendingRender = false
+			local renderEffect = _reactivity.effect(function()
+				local ok, sub = pcall(function()
+					if inst.render then
+						return inst.render()
+					end
+					return nil
+				end)
+
+				if not ok then
+					if nv.props and nv.props.fallback then
+						patch(nil, nv.props.fallback, container, poolOpt)
+					else
+						error("Component render error: " .. tostring(sub))
+					end
+					return
+				end
+
+				if type(sub) == "table" and (sub :: any).__async and (sub :: any).promise then
+					if nv.props and nv.props.fallback then
+						patch(nil, nv.props.fallback, container, poolOpt)
+					end
+
+					task.spawn(function()
+						local ok2, res = pcall(function()
+							return (sub :: any).promise()
+						end)
+
+						if ok2 and res then
+							local prevTree = inst.subTree
+							inst.subTree = res
+							task.defer(function()
+								if inst.isMounted then
+									inst:runBeforeUpdate()
+									patch(prevTree, res, container, poolOpt)
+									inst:runUpdated()
+								else
+									patch(nil, res, container, poolOpt)
+									inst.el = (res :: any).el
+									inst.isMounted = true
+									inst:runMounted()
+								end
+							end)
+						else
+							-- Handle async component error
+							debugModule.log("Renderer", "Async component promise failed", { error = res })
+
+							-- Call onError prop if provided
+							if nv.props and nv.props.onError then
+								pcall(nv.props.onError, res)
+							end
+
+							-- Render fallback if provided, otherwise leave loading state
+							if nv.props and nv.props.fallback then
+								task.defer(function()
+									-- Update fallback to show error state permanently
+									inst.subTree = nv.props.fallback
+									inst.el = (nv.props.fallback :: any).el
+								end)
+							end
+						end
+					end)
+				else
+					if inst.isMounted then
+						-- Component is mounted, this is a re-render
+						local prevTree = inst.subTree
+						inst.subTree = sub
+						inst:runBeforeUpdate()
+						local ok2, err2 = pcall(function()
+							patch(prevTree, sub, container, poolOpt)
+						end)
+						if not ok2 then
+							debugModule.log("Renderer", "Patch error during re-render", { error = err2 })
+							inst.subTree = prevTree -- rollback
+							return
+						end
+						inst.el = (sub :: any).el
+						inst:runUpdated()
+					else
+						-- Initial mount
+						inst.subTree = sub
+						patch(nil, sub, container, poolOpt)
+						inst.el = (sub :: any).el
+						inst.isMounted = true
+						inst:runMounted()
+
+						-- Handle template ref for component: assign exposed API or instance
+						if nv.props and nv.props.ref and type(nv.props.ref) == "table" and nv.props.ref._is_ref then
+							if inst.exposed then
+								nv.props.ref.value = inst.exposed
+							else
+								nv.props.ref.value = inst
+							end
+						end
+					end
+				end
+			end, {
+				lazy = true, -- We'll call run() manually for immediate initial execution
+				scheduler = function(run)
+					-- Deduplicate: only queue if not already pending
+					if not pendingRender then
+						pendingRender = true
+						task.defer(function()
+							local ok = pcall(run)
+							pendingRender = false
+							if not ok then
+								debugModule.log("Renderer", "Effect execution error in scheduler")
+							end
+						end)
+					end
+				end,
+			})
+
+			-- Call run() immediately to execute initial render and capture dependencies
+			-- This must be synchronous to properly track reactive dependencies
+			renderEffect.run();
+
+			-- Store the effect so it can be stopped on unmount
+			(inst :: any)._renderEffect = renderEffect
+		elseif type(nv.type) == "function" then
+			local res = nv.type(nv.props or {})
+			patch(nil, res, container, poolOpt)
+			nv.el = (res :: any).el
+		else
+			local el = mountElement(nv :: any, container, poolOpt)
+			nv.el = el
+		end
+		if _utils.profiler.active then
+			_utils.profiler:stop("patch_mount")
+		end
+		return
+	end
+
