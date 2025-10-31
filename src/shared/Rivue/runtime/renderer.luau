@@ -414,3 +414,250 @@ local function setProp(inst, key, value, vnode)
 	end
 end
 
+--- Clears all event connections and directive state from a VNode
+--- @param vnode any -- VNode to clear
+--- @return
+local function clearVNodeConns(vnode: any)
+	if vnode and vnode._conns then
+		for k, c in pairs(vnode._conns) do
+			if c and c.Disconnect then
+				-- Check if still connected before disconnecting
+				local ok = pcall(function()
+					if c.Connected then
+						c:Disconnect()
+					end
+				end)
+				if not ok then
+					-- Fallback: try disconnecting anyway
+					pcall(function()
+						c:Disconnect()
+					end)
+				end
+			end
+			-- Explicitly nil each entry
+			vnode._conns[k] = nil
+		end
+
+		(vnode :: any)._conns = nil
+	end
+
+	if vnode and vnode._dirs then
+		for name, conn in pairs(vnode._dirs) do
+			local hook = directives.get(name)
+			if hook and hook.unmounted then
+				pcall(function()
+					hook.unmounted(vnode.el, conn)
+				end)
+			end
+			-- Explicitly nil each entry
+			vnode._dirs[name] = nil
+		end
+
+		(vnode :: any)._dirs = nil
+	end
+end
+
+--- Executes a function while preserving TextBox state (focus, text, selection)
+--- @param el Instance -- Element (should be TextBox)
+--- @param fn () -> any -- Function to execute
+--- @return any -- Result of fn()
+local function withPreservedTextState(el: Instance, fn: () -> any): any
+	if not el or not el.IsA or not el:IsA("TextBox") then
+		return fn()
+	end
+
+	local focused = UserInputService:GetFocusedTextBox()
+	local text = (el :: any).Text
+	local sel
+	local result
+
+	pcall(function()
+		sel = (el :: any).SelectionStart
+	end)
+
+	result = fn()
+
+	pcall(function()
+		(el :: any).Text = text
+
+		if sel then
+			(el :: any).SelectionStart = sel
+		end
+	end)
+
+	if focused == el then
+		pcall(function()
+			(el :: any):CaptureFocus()
+		end)
+	end
+
+	return result
+end
+
+--- Runs a transition animation on an Instance
+--- @param inst any -- Instance to animate
+--- @param transition any -- Transition config with tweenInfo and goals
+--- @param phase any -- Transition phase ('enter' or 'leave')
+--- @return
+local function runTransition(inst, transition, phase)
+	if not transition then
+		return
+	end
+
+	local info = transition.tweenInfo or transition.info
+	local goals
+
+	if phase == "enter" then
+		goals = transition.enterGoals or transition.goals
+	elseif phase == "leave" then
+		goals = transition.leaveGoals or transition.goals
+	end
+
+	if not info or not goals then
+		return
+	end
+
+	local ok, tween = pcall(function()
+		return TweenService:Create(inst, info, goals)
+	end)
+
+	if not ok or not tween then
+		return
+	end
+
+	local done = Pool.acquire("BindableEvent") :: BindableEvent
+	local conn
+
+	conn = tween.Completed:Connect(function()
+		done:Fire()
+	end)
+
+	tween:Play()
+	done.Event:Wait()
+	conn:Disconnect()
+	Pool.release(done)
+end
+
+--- Mounts a VNode as a new Instance in the DOM
+--- @param vnode any -- VNode to mount
+--- @param container any -- Parent container Instance
+--- @param poolOpt any -- Pool options for instance reuse
+--- @return any -- Mounted Instance
+local function mountElement(vnode, container, poolOpt)
+	local tag = vnode.type
+	local propCount = 0
+	if vnode.props then
+		for _ in pairs(vnode.props) do
+			propCount = propCount + 1
+		end
+	end
+	debugModule.log("Renderer", "Mounting element", {
+		type = tostring(tag),
+		usePool = poolOpt ~= nil and poolOpt.usePool == true,
+		propCount = propCount,
+		childCount = vnode.children and #vnode.children or 0,
+		hasKey = vnode.key ~= nil,
+	})
+	local inst
+
+	if poolOpt and poolOpt.usePool and type(tag) == "string" then
+		inst = Pool.acquire(tag)
+	else
+		local ok, created = pcall(function()
+			return Instance.new(tag)
+		end)
+
+		inst = (ok and created) or Instance.new("Frame")
+	end
+
+	if vnode.key and inst.SetAttribute then
+		pcall(function()
+			inst:SetAttribute("__vkey", vnode.key)
+		end)
+	end
+
+	if inst:IsA("TextBox") and inst.SetAttribute then
+		pcall(function()
+			inst:SetAttribute("__v_is_textbox", true)
+		end)
+	end
+
+	if vnode.props and vnode.props.Name then
+		pcall(function()
+			inst.Name = vnode.props.Name
+		end)
+	end
+
+	inst.Parent = container
+	vnode.el = inst
+
+	-- Handle template ref: if ref prop is provided, assign instance to ref.value
+	if vnode.props and vnode.props.ref and type(vnode.props.ref) == "table" and vnode.props.ref._is_ref then
+		vnode.props.ref.value = inst
+	end
+
+	-- Handle directives before other props
+	if vnode.props then
+		local vnodeDirectives = (vnode.props :: any).__directives
+		if vnodeDirectives and type(vnodeDirectives) == "table" then
+			setProp(inst, "__directives", vnodeDirectives, vnode)
+		end
+	end
+
+	for k, v in pairs(vnode.props or {}) do
+		if k ~= "__directives" and k ~= "key" and k ~= "ref" and k ~= "transition" then
+			setProp(inst, k, v, vnode)
+		end
+	end
+
+	if vnode.children then
+		for _, child in ipairs(vnode.children) do
+			if type(child) == "string" then
+				if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+					(inst :: any).Text = child
+				else
+					local tl = Instance.new("TextLabel")
+					tl.Size = UDim2.fromOffset(200, 50)
+					tl.Text = child
+					tl.Parent = inst
+				end
+			elseif type(child) == "table" then
+				patch(nil, child, inst, poolOpt)
+			elseif type(child) == "function" then
+				local c = child()
+				patch(nil, c, inst, poolOpt)
+			end
+		end
+	end
+
+	-- Handle enter transition
+	if vnode.props then
+		local transition = (vnode.props :: any).transition
+		if transition and type(transition) == "table" and transition.enter then
+			pcall(function()
+				runTransition(inst, transition, "enter")
+			end)
+		end
+	end
+
+	return inst
+end
+
+--- Unmounts a VNode and destroys/pools its Instance
+--- @param vnode any -- VNode to unmount
+--- @param poolOpt any -- Pool options for instance reuse
+--- @return
+local function unmountVNode(vnode, poolOpt)
+	if vnode == nil then
+		return
+	end
+
+	local childCount = vnode.children and #vnode.children or 0
+	debugModule.log("Renderer", "Unmounting VNode", {
+		type = type(vnode.type) == "string" and vnode.type or "component",
+		childCount = childCount,
+		isComponent = type(vnode.type) == "table" and vnode.type.__is_component == true,
+	})
+
+	clearVNodeConns(vnode)
+
