@@ -1,5 +1,6 @@
 --!strict
 --!optimize 2
+--!native
 
 --[[
 	Reactivity.luau
