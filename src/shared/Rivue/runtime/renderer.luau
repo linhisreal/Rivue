@@ -1100,3 +1100,221 @@ function patch(oldVNode: any, newVNode: any, container: Instance, poolOpt: any)
 		return
 	end
 
+	local ov = oldVNode :: any
+	local nv = newVNode :: any
+
+	if ov.type ~= nv.type then
+		local parent = (ov.el and ov.el.Parent) or container
+		unmountVNode(oldVNode, poolOpt)
+		patch(nil, newVNode, parent, poolOpt)
+		return
+	end
+
+	if type(nv.type) == "table" and nv.type.__is_component then
+		-- Component updates are handled automatically by the render effect
+		-- We only need to update the vnode reference and props
+		local inst = ov._instance
+		nv._instance = inst
+		inst.vnode = nv
+		inst.props = nv.props or {}
+		return
+	elseif type(newVNode.type) == "function" then
+		local res = newVNode.type(newVNode.props or {})
+		patch(oldVNode, res, container, poolOpt)
+		newVNode.el = res.el
+		return
+	else
+		local el = oldVNode.el
+		newVNode.el = el
+
+		-- Transfer connection and directive state from old vnode to prevent memory leaks
+		-- Without this, setProp creates a new empty _conns table and can't disconnect old handlers
+		newVNode._conns = oldVNode._conns or {}
+		newVNode._dirs = oldVNode._dirs or {}
+
+		-- Skip patching if props haven't changed (shallow comparison)
+		-- This is a critical performance optimization for stable props
+		local propsChanged = not _utils.shallowEqual(oldVNode.props, newVNode.props)
+		local childrenChanged = oldVNode.children ~= newVNode.children
+
+		if not propsChanged and not childrenChanged then
+			debugModule.log("Renderer", "Skipping patch (props and children unchanged)", {
+				type = oldVNode.type,
+			})
+			return
+		end
+
+		if el and el.IsA and el:IsA("TextBox") then
+			withPreservedTextState(el, function()
+				if propsChanged then
+					patchProps(el, oldVNode.props, newVNode.props, newVNode)
+				end
+
+				if childrenChanged then
+					local onlyTextNew = #newVNode.children == 1 and type(newVNode.children[1]) == "string"
+
+					if onlyTextNew and (el:IsA("TextLabel") or el:IsA("TextButton") or el:IsA("TextBox")) then
+						el.Text = newVNode.children[1]
+					else
+						patchKeyedChildren(oldVNode.children, newVNode.children, el, poolOpt)
+					end
+				end
+				return nil
+			end)
+		else
+			if propsChanged then
+				patchProps(el, oldVNode.props, newVNode.props, newVNode)
+			end
+
+			if childrenChanged then
+				local onlyTextNew = #newVNode.children == 1 and type(newVNode.children[1]) == "string"
+
+				if onlyTextNew and (el:IsA("TextLabel") or el:IsA("TextButton") or el:IsA("TextBox")) then
+					el.Text = newVNode.children[1]
+				else
+					patchKeyedChildren(oldVNode.children, newVNode.children, el, poolOpt)
+				end
+			end
+		end
+		if _utils.profiler.active then
+			_utils.profiler:stop("patch_update")
+		end
+		return
+	end
+end
+
+--- Creates an application instance with mount/unmount API
+--- @param rootVNode any -- Root VNode or component
+--- @param opts any? -- App options (dev mode, pool options)
+--- @return any -- App API with mount/unmount methods
+local function createApp(rootVNode: any, opts: any?): any
+	local usePool = opts and opts.usePool or false
+	debugModule.log("Renderer", "Creating app", {
+		usePool = usePool,
+		rootType = type(rootVNode.type) == "string" and rootVNode.type or "component",
+	})
+	opts = opts or {}
+	local poolOpt = { usePool = (opts :: any).usePool }
+
+	-- Configure pool if enabled
+	if usePool then
+		local poolConfig = (opts :: any).poolConfig or {}
+		Pool.configure({
+			maxPoolSize = poolConfig.maxPoolSize or 50,
+			maxTotalSize = poolConfig.maxTotalSize or 500,
+			enableMetrics = poolConfig.enableMetrics ~= false,
+			enableDebug = poolConfig.enableDebug or false,
+			defaultTTL = poolConfig.defaultTTL,
+			enableAutoWarmup = poolConfig.enableAutoWarmup or false,
+		})
+
+		-- Warmup common UI elements if configured
+		local warmupConfig = (opts :: any).poolWarmup
+		if warmupConfig then
+			for className, count in pairs(warmupConfig) do
+				Pool.warmup(className, count)
+			end
+		elseif not poolConfig.enableAutoWarmup then
+			-- Default warmup for common elements
+			Pool.warmup("Frame", 10)
+			Pool.warmup("TextLabel", 20)
+			Pool.warmup("TextButton", 5)
+		end
+
+		debugModule.log("Renderer", "Pool configured and warmed up", {
+			config = Pool.config,
+			statistics = Pool.getStatistics(),
+		})
+	end
+
+	local mounted: any = { vnode = nil, container = nil, poolOpt = poolOpt }
+
+	local api = {}
+
+	function api:mount(container)
+		if not container or not container.IsA then
+			error("mount() requires Roblox Instance")
+		end
+
+		debugModule.log(
+			"Renderer",
+			"Mounting app to container",
+			{ containerName = container.Name, containerClass = container.ClassName }
+		)
+
+		if mounted.vnode then
+			self:unmount()
+		end
+
+		(mounted :: any).container = container
+		patch(nil, rootVNode, container, poolOpt)
+		mounted.vnode = rootVNode
+
+		return mounted
+	end
+
+	function api:unmount()
+		debugModule.log("Renderer", "Unmounting app")
+		if mounted.vnode then
+			unmountVNode(mounted.vnode, poolOpt)
+			mounted.vnode = nil
+		end
+
+		mounted.container = nil
+	end
+
+	function api:rerender(newRoot)
+		self:unmount()
+		rootVNode = newRoot or rootVNode
+		return self:mount(mounted.container or error("no previous container"))
+	end
+
+	function api:swapRoot(newRoot)
+		self:unmount()
+		rootVNode = newRoot
+		return self:mount(mounted.container or error("no previous container"))
+	end
+
+	function api:mountToPlayerGui(player)
+		if not player or typeof(player) ~= "Instance" or not player:IsA("Player") then
+			error("mountToPlayerGui expects a Player")
+		end
+
+		local function tryMount()
+			local pg = player:WaitForChild("PlayerGui")
+			local screenGui = Instance.new("ScreenGui")
+			screenGui.Name = "AppRoot"
+			screenGui.ResetOnSpawn = false
+			screenGui.Parent = pg
+			self:mount(screenGui)
+		end
+
+		tryMount()
+
+		player.CharacterAdded:Connect(function()
+			if mounted.vnode == nil then
+				tryMount()
+			end
+		end)
+	end
+
+	-- Expose pool statistics if pooling is enabled
+	if usePool then
+		function api:getPoolStats()
+			return Pool.getStatistics()
+		end
+
+		function api:validatePoolHealth()
+			return Pool.validateHealth()
+		end
+	end
+
+	return api
+end
+
+return {
+	createApp = createApp,
+	patch = patch,
+	unmountVNode = unmountVNode,
+	patchChildrenParallel = patchChildrenParallel,
+}
