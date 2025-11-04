@@ -194,3 +194,7 @@ type ComponentContext = {
 	onUnmounted: (fn: () -> ()) -> (),
 }
 
+local _reactivity = require(script.Parent:WaitForChild("reactivity"))
+local RunService = game:GetService("RunService")
+local debugModule = require(script.Parent:WaitForChild("debug"))
+
