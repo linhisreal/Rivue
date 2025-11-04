@@ -707,3 +707,17 @@ local Teleport = {
 	__name = "Teleport",
 }
 
+return {
+	createComponentInstance = createComponentInstance,
+	onBeforeMount = onBeforeMount,
+	onMounted = onMounted,
+	onBeforeUpdate = onBeforeUpdate,
+	onUpdated = onUpdated,
+	onBeforeUnmount = onBeforeUnmount,
+	onUnmounted = onUnmounted,
+	onErrorCaptured = onErrorCaptured,
+	onTransition = onTransition,
+	setCurrentInstance = setCurrentInstance,
+	getCurrentInstance = getCurrentInstance,
+	Teleport = Teleport,
+}
