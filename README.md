@@ -53,3 +53,141 @@ Rivue brings the power and elegance of Vue.js's reactivity system to Roblox game
 
 ---
 
+## Features
+
+### Core Features
+
+- ✅ **Reactivity System**: `ref`, `reactive`, `computed`, `watch`, `watchEffect`
+- ✅ **Virtual DOM**: Efficient rendering with automatic diffing
+- ✅ **Component Lifecycle**: Complete lifecycle hooks (mount, update, unmount)
+- ✅ **Built-in Directives**: `v-show`, `v-focus`, `v-drag`, `v-memo`, `v-once`, and more
+- ✅ **Two-Way Binding**: `v-model` helpers for seamless data binding
+- ✅ **Custom Directives**: Extend functionality with your own directives
+
+### Advanced Features
+
+- ✅ **Suspense**: Handle async components with loading states
+- ✅ **KeepAlive**: Cache component state with LRU eviction
+- ✅ **Async Components**: Lazy-load components with `defineAsyncComponent`
+- ✅ **Composition API**: `useAttrs`, `useSlots`, `defineModel`, `useTheme`, `useStyles`
+- ✅ **Effect Scopes**: Fine-grained control over reactive effects
+- ✅ **Provide/Inject**: Dependency injection for component trees
+- ✅ **Job Scheduler**: Prioritized update batching (micro, render, heartbeat)
+- ✅ **Object Pooling**: Minimize garbage collection overhead
+- ✅ **Remote Communication**: Built-in network utilities
+
+---
+
+## Installation
+
+### Method 1: Using Wally (Recommended)
+
+Add to your `wally.toml`:
+
+```toml
+[dependencies]
+Rivue = "username/rivue@2.1.0"
+```
+
+Then run:
+
+```bash
+wally install
+```
+
+### Method 2: Manual Installation
+
+1. Download the latest release from [GitHub Releases](https://github.com/linhisreal/Rivue/releases)
+2. Place the `Rivue` folder in `ReplicatedStorage`
+3. Require it in your code:
+
+```lua
+local Rivue = require(game.ReplicatedStorage.Rivue)
+```
+
+---
+
+## Quick Start
+
+### Hello World
+
+```lua
+local Rivue = require(game.ReplicatedStorage.Rivue)
+
+-- Create reactive state
+local count = Rivue.ref(0)
+
+-- Define a component
+local App = Rivue.defineComponent({
+    setup = function()
+        local increment = function()
+            count.value = count.value + 1
+        end
+        
+        return {
+            count = count,
+            increment = increment
+        }
+    end,
+    
+    template = function(props, ctx)
+        return Rivue.h("ScreenGui", {}, {
+            Rivue.h("TextButton", {
+                Size = UDim2.new(0, 200, 0, 50),
+                Position = UDim2.new(0.5, -100, 0.5, -25),
+                Text = "Count: " .. ctx.count.value,
+                [Rivue.on.Activated] = ctx.increment
+            })
+        })
+    end
+})
+
+-- Mount the app
+Rivue.mount(App, game.Players.LocalPlayer.PlayerGui)
+```
+
+### Counter with Computed Values
+
+```lua
+local Rivue = require(game.ReplicatedStorage.Rivue)
+
+local App = Rivue.defineComponent({
+    setup = function()
+        local count = Rivue.ref(0)
+        
+        -- Computed property automatically updates
+        local doubled = Rivue.computed(function()
+            return count.value * 2
+        end)
+        
+        local increment = function()
+            count.value = count.value + 1
+        end
+        
+        return { count = count, doubled = doubled, increment = increment }
+    end,
+    
+    template = function(props, ctx)
+        return Rivue.h("ScreenGui", {}, {
+            Rivue.h("Frame", { Size = UDim2.new(1, 0, 1, 0) }, {
+                Rivue.h("TextLabel", {
+                    Text = string.format("Count: %d (Doubled: %d)", 
+                        ctx.count.value, ctx.doubled.value),
+                    Size = UDim2.new(0, 300, 0, 50)
+                }),
+                Rivue.h("TextButton", {
+                    Text = "Increment",
+                    Size = UDim2.new(0, 200, 0, 50),
+                    Position = UDim2.new(0, 0, 0, 60),
+                    [Rivue.on.Activated] = ctx.increment
+                })
+            })
+        })
+    end
+})
+
+Rivue.mount(App, game.Players.LocalPlayer.PlayerGui)
+```
+
+---
+
