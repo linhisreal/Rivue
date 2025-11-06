@@ -158,3 +158,279 @@ builtins.Suspense = createSuspense()
 ]=]
 builtins.KeepAlive = nil :: any
 
+local function createKeepAlive()
+	return {
+		__is_component = true,
+		__name = "KeepAlive",
+		props = {
+			include = { type = "table" },
+			exclude = { type = "table" },
+			max = { type = "number", default = 10 },
+		},
+		setup = function(props: any, context: any)
+			local cache = ref({} :: { [string]: { vnode: VNode, instance: any } })
+			local keys = ref({} :: { string })
+
+			local shouldCache = function(name: string): boolean
+				if props.include then
+					local found = false
+					for _, n in ipairs(props.include) do
+						if n == name then
+							found = true
+							break
+						end
+					end
+					if not found then
+						return false
+					end
+				end
+
+				if props.exclude then
+					for _, n in ipairs(props.exclude) do
+						if n == name then
+							return false
+						end
+					end
+				end
+
+				return true
+			end
+
+			local pruneCache = function()
+				if props.max and #keys.value > props.max then
+					local oldest = table.remove(keys.value, 1)
+					if oldest then
+						local cached = cache.value[oldest]
+						if cached and cached.instance then
+							-- Unmount oldest instance
+							pcall(function()
+								if cached.instance.runUnmounted then
+									cached.instance:runUnmounted()
+								end
+							end)
+						end
+						cache.value[oldest] = nil
+					end
+				end
+			end
+
+			-- Cleanup all cached instances on unmount
+			componentModule.onUnmounted(function()
+				for _, cached in pairs(cache.value) do
+					if cached.instance then
+						pcall(function()
+							if cached.instance.runUnmounted then
+								cached.instance:runUnmounted()
+							end
+						end)
+					end
+				end
+				cache.value = {}
+				keys.value = {}
+			end)
+
+			return function()
+				local slots = context.slots
+				if not slots or #slots == 0 then
+					return nil
+				end
+
+				local child = slots[1]
+				if not child or not child.type then
+					return child
+				end
+
+				local name = (child.type :: any).__name or "anonymous"
+
+				if shouldCache(name) then
+					if cache.value[name] then
+						-- Return cached instance (move to end for LRU)
+						local index = table.find(keys.value, name)
+						if index then
+							table.remove(keys.value, index)
+						end
+						table.insert(keys.value, name)
+
+						-- Restore cached vnode but update props
+						local cached = cache.value[name]
+						if child.props then
+							cached.vnode.props = child.props
+						end
+
+						return cached.vnode
+					else
+						-- Cache new instance
+						cache.value[name] = {
+							vnode = child,
+							instance = (child :: any)._instance,
+						}
+						table.insert(keys.value, name)
+						pruneCache()
+
+						return child
+					end
+				end
+
+				-- Don't cache this component
+				return child
+			end
+		end,
+	}
+end
+
+builtins.KeepAlive = createKeepAlive()
+
+--[=[
+	defineAsyncComponent
+	====================
+	
+	Creates an async component that loads lazily with loading/error states.
+	
+	Parameters:
+		loader: () -> ComponentDef  -- Async function that returns component
+		options: {
+			loadingComponent: VNode?,
+			errorComponent: VNode?,
+			delay: number?,      -- Delay before showing loading (ms)
+			timeout: number?     -- Timeout for loading (ms)
+		}?
+	
+	Usage:
+		local AsyncComponent = Rivue.defineAsyncComponent(function()
+			task.wait(2)  -- Simulate async loading
+			return MyComponent
+		end, {
+			loadingComponent = h("TextLabel", { Text = "Loading..." }),
+			errorComponent = h("TextLabel", { Text = "Failed!" }),
+			delay = 200,
+			timeout = 5000
+		})
+]=]
+function builtins.defineAsyncComponent(loader: () -> ComponentDef, options: any?): ComponentDef
+	options = options or {}
+
+	return {
+		__is_component = true,
+		__name = "AsyncComponent",
+		setup = function(props: any, context: any)
+			local component = ref(nil :: ComponentDef?)
+			local loading = ref(false)
+			local error = ref(nil :: string?)
+			local showLoading = ref(false)
+
+			-- Get suspense context if available
+			local suspense = context.inject("suspense")
+
+			-- Delay before showing loading component
+			local delayTimer
+			if options.delay and options.delay > 0 then
+				delayTimer = task.delay(options.delay / 1000, function()
+					if loading.value then
+						showLoading.value = true
+					end
+				end)
+			else
+				showLoading.value = true
+			end
+
+			-- Timeout for loading
+			local timeoutTimer
+			if options.timeout and options.timeout > 0 then
+				timeoutTimer = task.delay(options.timeout / 1000, function()
+					if loading.value then
+						error.value = "Component load timeout"
+						loading.value = false
+						if suspense then
+							suspense.reject(error.value)
+						end
+					end
+				end)
+			end
+
+			-- Register with suspense
+			if suspense then
+				suspense.register()
+			end
+
+			-- Start loading
+			loading.value = true
+			task.spawn(function()
+				local success, result = pcall(loader)
+
+				if success then
+					component.value = result
+					loading.value = false
+					showLoading.value = false
+
+					if suspense then
+						suspense.resolve()
+					end
+				else
+					error.value = tostring(result)
+					loading.value = false
+					showLoading.value = false
+
+					if suspense then
+						suspense.reject(error.value)
+					end
+				end
+
+				-- Cancel timers
+				if delayTimer then
+					task.cancel(delayTimer)
+				end
+				if timeoutTimer then
+					task.cancel(timeoutTimer)
+				end
+			end)
+
+			-- Cleanup on unmount
+			componentModule.onUnmounted(function()
+				if delayTimer then
+					task.cancel(delayTimer)
+				end
+				if timeoutTimer then
+					task.cancel(timeoutTimer)
+				end
+			end)
+
+			return function()
+				-- Error state
+				if error.value then
+					if options.errorComponent then
+						return options.errorComponent
+					end
+					return h("TextLabel", {
+						Size = UDim2.fromScale(1, 1),
+						Text = "Failed to load component",
+						TextColor3 = Color3.fromRGB(255, 100, 100),
+						BackgroundTransparency = 1,
+					})
+				end
+
+				-- Loading state
+				if loading.value and showLoading.value then
+					if options.loadingComponent then
+						return options.loadingComponent
+					end
+					return h("TextLabel", {
+						Size = UDim2.fromScale(1, 1),
+						Text = "Loading...",
+						TextColor3 = Color3.fromRGB(200, 200, 200),
+						BackgroundTransparency = 1,
+					})
+				end
+
+				-- Loaded state
+				if component.value then
+					return h(component.value, props)
+				end
+
+				-- Initial state (before delay)
+				return nil
+			end
+		end,
+	}
+end
+
+return builtins
