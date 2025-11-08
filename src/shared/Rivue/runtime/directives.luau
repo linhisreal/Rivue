@@ -560,3 +560,4 @@ function directives.vModelProp(r: Ref<any>, propName: string, eventName: string?
 	return t
 end
 
+return directives
