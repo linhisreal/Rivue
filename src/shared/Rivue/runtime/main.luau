@@ -152,3 +152,170 @@
 	
 	Remote Communication:
 
+		Remote.new(name: string, opts?) -> RemoteAPI
+			Creates a remote event/function wrapper for client-server communication.
+	
+	Global Properties:
+
+		Rivue.dev: boolean
+			True in Studio, false in published game. Use for dev-mode features.
+	
+	Module Structure:
+	-----------------
+	
+	This file acts as the aggregation layer:
+	1. Requires all runtime modules from script.Parent
+	2. Exposes selected APIs from each module
+	3. Provides convenience wrappers (defineComponent, mount)
+	4. Wraps effect/watch to enable auto-cleanup tracking
+	5. Detects dev mode automatically
+	
+	Usage Example:
+	--------------
+	
+		local Rivue = require(game.ReplicatedStorage.Rivue)
+		
+		local Counter = Rivue.defineComponent({
+			setup = function(props)
+				local count = Rivue.ref(0)
+				local healthRef = Rivue.attributeRef(props.character, "Health", 100)
+				
+				Rivue.onMounted(function()
+					print("Counter mounted!")
+				end)
+				
+				-- Auto-cleanup: effect stops on unmount
+				Rivue.effect(function()
+					print("Count is now:", count.value)
+				end)
+				
+				-- Auto-cleanup: watch stops on unmount
+				Rivue.watch(healthRef, function(newHealth)
+					print("Health changed:", newHealth)
+				end)
+				
+				-- Auto-cleanup: connection disconnects on unmount
+				Rivue.onHeartbeat(function(dt)
+					-- Update every frame
+				end)
+				
+				-- Template ref for DOM element access
+				local buttonRef = Rivue.ref(nil)
+				
+				return function()
+					return Rivue.h("Frame", {}, {
+						Rivue.h("TextLabel", {
+							Text = "Count: " .. tostring(count.value)
+						}),
+						Rivue.h("TextButton", {
+							ref = buttonRef,  -- Populate buttonRef.value with Instance
+							Text = "Increment",
+							onClick = function()
+								count.value = count.value + 1
+							end
+						})
+					})
+				end
+			end
+		})
+		
+		Rivue.mount(Counter, game.Players.LocalPlayer.PlayerGui)
+	
+	Implementation Notes:
+	---------------------
+	
+	- All modules are required via script.Parent:WaitForChild() for safety
+	- Dev mode detection uses RunService:IsStudio()
+	- The Rivue table is the single exported API surface
+	- defineComponent is a lightweight wrapper that adds metadata
+	- mount() is a convenience that handles component → vnode conversion
+	- effect() and watch() are wrapped to track for auto-cleanup
+	- Template refs automatically populate/clear on mount/unmount
+	- Roblox utilities auto-disconnect on component unmount
+	- All v-model helpers are pass-throughs to directives module
+]]
+
+-- main.luau
+-- Public API entrypoint for the runtime (ModuleScript)
+
+local runtime = script.Parent
+local reactivity = require(runtime:WaitForChild("reactivity"))
+local hModule = require(runtime:WaitForChild("h"))
+local renderer = require(runtime:WaitForChild("renderer"))
+local componentAPI = require(runtime:WaitForChild("component"))
+local utils = require(runtime:WaitForChild("utils"))
+local directives = require(runtime:WaitForChild("directives"))
+local remote = require(runtime:WaitForChild("remote"))
+local robloxUtils = require(runtime:WaitForChild("roblox"))
+local debugModule = require(runtime:WaitForChild("debug"))
+local schedulerModule = require(runtime:WaitForChild("scheduler"))
+local poolModule = require(runtime:WaitForChild("pool"))
+local builtins = require(runtime:WaitForChild("builtins"))
+local composables = require(runtime:WaitForChild("composables"))
+
+local RunService = game:GetService("RunService")
+
+local Rivue = {}
+
+-- detect studio/dev mode without writing to global environment
+Rivue.dev = RunService and RunService:IsStudio() or false
+
+-- Sync dev mode to debug module
+debugModule.enabled = Rivue.dev
+
+-- Provide toRaw to debug module (avoid circular dependency)
+debugModule._toRaw = reactivity.toRaw
+
+-- Export unified debug module (includes prettyPrint, inspect, assertInvariant, formatError)
+Rivue.debug = debugModule
+
+-- Convenience aliases for common debug utilities
+Rivue.prettyPrint = debugModule.prettyPrint
+Rivue.inspect = debugModule.inspect
+Rivue.assertInvariant = debugModule.assertInvariant
+
+-- reactivity
+Rivue.ref = reactivity.ref
+Rivue.shallowRef = reactivity.shallowRef
+Rivue.reactive = reactivity.reactive
+Rivue.shallowReactive = reactivity.shallowReactive
+Rivue.computed = reactivity.computed
+Rivue.readonly = reactivity.readonly
+
+-- Type checking utilities
+Rivue.isRef = reactivity.isRef
+Rivue.isReactive = reactivity.isReactive
+Rivue.isReadonly = reactivity.isReadonly
+Rivue.isProxy = reactivity.isProxy
+
+-- Conversion utilities
+Rivue.toRef = reactivity.toRef
+Rivue.toRefs = reactivity.toRefs
+Rivue.unref = reactivity.unref
+Rivue.toRaw = reactivity.toRaw
+Rivue.markRaw = reactivity.markRaw
+
+-- Advanced reactivity
+Rivue.triggerRef = reactivity.triggerRef
+Rivue.customRef = reactivity.customRef
+
+-- Effect scope system
+Rivue.effectScope = reactivity.effectScope
+Rivue.getCurrentScope = reactivity.getCurrentScope
+Rivue.onScopeDispose = reactivity.onScopeDispose
+
+--- Creates a reactive watcher with auto-cleanup for components
+--- @param source any -- Reactive source to watch
+--- @param callback function -- Callback to run on change
+--- @param options any? -- Watch options (immediate, deep, etc.)
+--- @return any -- Stop handle to manually stop watcher
+-- watch with auto-cleanup tracking
+Rivue.watch = function(source, callback, options)
+	local stopHandle = reactivity.watch(source, callback, options)
+	local currentInstance = componentAPI.getCurrentInstance()
+	if currentInstance and (currentInstance :: any)._effects then
+		table.insert((currentInstance :: any)._effects, stopHandle)
+	end
+	return stopHandle
+end
+
