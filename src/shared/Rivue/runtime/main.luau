@@ -319,3 +319,156 @@ Rivue.watch = function(source, callback, options)
 	return stopHandle
 end
 
+--- Creates a reactive effect with automatic dependency tracking and immediate execution
+--- Simpler alternative to watch() when you don't need old/new value comparison
+--- @param fn function -- Effect function to run
+--- @param opts any? -- Options (currently unused, for future flush timing)
+--- @return any -- Stop handle to manually stop effect
+-- watchEffect with auto-cleanup tracking
+Rivue.watchEffect = function(fn, opts)
+	local stopHandle = reactivity.watchEffect(fn, opts)
+	local currentInstance = componentAPI.getCurrentInstance()
+	if currentInstance and (currentInstance :: any)._effects then
+		table.insert((currentInstance :: any)._effects, stopHandle)
+	end
+	return stopHandle
+end
+
+--- Creates a reactive effect with auto-cleanup for components
+--- @param fn function -- Effect function to run
+--- @param opts any? -- Effect options
+--- @return any -- Effect handle to manually stop effect
+-- effect with auto-cleanup tracking
+Rivue.effect = function(fn, opts)
+	local eff = reactivity.effect(fn, opts)
+	local currentInstance = componentAPI.getCurrentInstance()
+	if currentInstance and (currentInstance :: any)._effects then
+		table.insert((currentInstance :: any)._effects, eff)
+	end
+	return eff
+end
+
+-- h and helpers
+Rivue.h = hModule.h
+Rivue.hIf = hModule.hIf
+Rivue.hFor = hModule.hFor
+Rivue.hForParallel = hModule.hForParallel
+
+--- Defines a component with setup, render, props, and lifecycle hooks
+--- @param opts any? -- Component options (setup, render, props, name, inheritAttrs)
+--- @return any -- Component definition object
+-- components
+Rivue.defineComponent = function(opts): any
+	local comp = {}
+	comp.__is_component = true
+	comp.setup = opts and opts.setup
+	comp.render = opts and opts.render
+	comp.props = opts and opts.props
+	comp.__name = opts and opts.name
+	comp.inheritAttrs = opts and opts.inheritAttrs
+	return comp
+end
+
+-- lifecycle
+Rivue.onBeforeMount = componentAPI.onBeforeMount
+Rivue.onMounted = componentAPI.onMounted
+Rivue.onBeforeUpdate = componentAPI.onBeforeUpdate
+Rivue.onUpdated = componentAPI.onUpdated
+Rivue.onBeforeUnmount = componentAPI.onBeforeUnmount
+Rivue.onUnmounted = componentAPI.onUnmounted
+Rivue.onErrorCaptured = componentAPI.onErrorCaptured
+Rivue.onTransition = componentAPI.onTransition
+
+-- Built-in components
+Rivue.Teleport = componentAPI.Teleport
+Rivue.Suspense = builtins.Suspense
+Rivue.KeepAlive = builtins.KeepAlive
+
+-- Async component helper
+Rivue.defineAsyncComponent = builtins.defineAsyncComponent
+
+-- Composition API helpers
+Rivue.useAttrs = composables.useAttrs
+Rivue.useSlots = composables.useSlots
+Rivue.defineModel = composables.defineModel
+Rivue.useTheme = composables.useTheme
+Rivue.useStyles = composables.useStyles
+
+-- Export scheduler
+Rivue.scheduler = schedulerModule
+
+-- Wrap scheduler.queueJob to enable auto-cleanup tracking
+local originalQueueJob = schedulerModule.queueJob
+Rivue.queueJob = function(fn, opts)
+	local jobHandle = originalQueueJob(fn, opts)
+	local currentInstance = componentAPI.getCurrentInstance()
+	if currentInstance and (currentInstance :: any)._schedulerJobs then
+		table.insert((currentInstance :: any)._schedulerJobs, jobHandle)
+	end
+	return jobHandle
+end
+
+-- Export pool
+Rivue.pool = poolModule
+
+-- utilities
+Rivue.utils = utils
+Rivue.directives = directives
+Rivue.Remote = remote
+
+-- Export iterArray directly for convenience
+Rivue.iterArray = utils.iterArray
+
+-- Roblox-specific utilities
+Rivue.attributeRef = robloxUtils.attributeRef
+Rivue.useTag = robloxUtils.useTag
+Rivue.onRenderStepped = robloxUtils.onRenderStepped
+Rivue.onHeartbeat = robloxUtils.onHeartbeat
+Rivue.onStepped = robloxUtils.onStepped
+
+--- Creates an application instance with mount/unmount API
+--- @param vnode any -- Root VNode or component
+--- @param opts any? -- App options (dev mode, pool options)
+--- @return any -- App API with mount/unmount methods
+-- createApp
+Rivue.createApp = function(vnode, opts)
+	return renderer.createApp(vnode, opts)
+end
+
+--- Convenience method to mount a component or VNode to a parent Instance
+--- @param componentOrVNode any -- Component definition or VNode
+--- @param parent Instance -- Parent Instance to mount to
+--- @param opts any? -- Mount options
+--- @return any -- Mounted app instance
+-- convenience mount
+function Rivue.mount(componentOrVNode: any, parent: Instance, opts: any?): any
+	local vnode = componentOrVNode
+
+	if type(componentOrVNode) == "table" and (componentOrVNode :: any).__is_component then
+		vnode = Rivue.h(componentOrVNode)
+	end
+
+	local app = Rivue.createApp(vnode :: any, opts or {})
+	app:mount(parent)
+	return app
+end
+
+--- Creates a v-model directive for text input binding with optional debounce
+--- @param r any -- Ref to bind to
+--- @param opts any? -- Options table with debounce delay in ms
+--- @return any -- Directive configuration
+-- v-model helpers
+Rivue.vModelText = function(r, opts)
+	return directives.vModelText(r, opts)
+end
+
+--- Creates a v-model directive for custom property binding
+--- @param r any -- Ref to bind to
+--- @param propName any -- Property name to bind
+--- @param eventName any -- Event name to listen to
+--- @return any -- Directive configuration
+Rivue.vModelProp = function(r, propName, eventName)
+	return directives.vModelProp(r, propName, eventName)
+end
+
+return Rivue
