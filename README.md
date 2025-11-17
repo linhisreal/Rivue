@@ -191,3 +191,71 @@ Rivue.mount(App, game.Players.LocalPlayer.PlayerGui)
 
 ---
 
+## Documentation
+
+### Core API Reference
+
+**📖 [Complete API Documentation](docs/API.md)** - Comprehensive guide covering all APIs
+
+**🎓 [Runtime Reference](docs/RUNTIME_REFERENCE.md)** - Deep dive into internal architecture
+
+### Key Concepts
+
+#### Reactivity System
+
+```lua
+-- Refs: Reactive primitives
+local count = Rivue.ref(0)
+count.value = count.value + 1
+
+-- Reactive objects
+local state = Rivue.reactive({ user = "Alice", score = 100 })
+state.score = state.score + 10
+
+-- Computed values
+local doubled = Rivue.computed(function()
+    return count.value * 2
+end)
+
+-- Watchers
+Rivue.watch(count, function(newVal, oldVal)
+    print("Count changed from", oldVal, "to", newVal)
+end)
+```
+
+#### Component Lifecycle
+
+```lua
+Rivue.defineComponent({
+    setup = function()
+        Rivue.onBeforeMount(function() print("Before mount") end)
+        Rivue.onMounted(function() print("Mounted!") end)
+        Rivue.onBeforeUpdate(function() print("Before update") end)
+        Rivue.onUpdated(function() print("Updated!") end)
+        Rivue.onBeforeUnmount(function() print("Before unmount") end)
+        Rivue.onUnmounted(function() print("Unmounted!") end)
+    end
+})
+```
+
+#### Directives
+
+```lua
+-- Built-in directives
+Rivue.h("TextBox", {
+    ["v-focus"] = true,          -- Auto-focus on mount
+    ["v-model"] = textRef,       -- Two-way binding
+    ["v-show"] = isVisible,      -- Conditional visibility
+    ["v-memo"] = { dep1, dep2 }, -- Memoize rendering
+})
+
+-- Custom directives
+Rivue.directive("tooltip", {
+    mounted = function(el, binding)
+        -- Add tooltip logic
+    end
+})
+```
+
+---
+
