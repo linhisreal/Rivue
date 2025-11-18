@@ -878,3 +878,4 @@ function Pool.setEventHook(hookName: string, handler: (...any) -> ()): ()
 	end
 end
 
+return Pool
