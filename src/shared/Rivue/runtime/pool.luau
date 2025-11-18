@@ -235,3 +235,646 @@ local DEFAULT_CONFIG: PoolConfig = {
 	enableAutoWarmup = false, -- Auto-warmup on first acquire
 }
 
+local Pool: PoolType = {} :: any
+Pool.store = {} :: PoolStore
+Pool.config = table.clone(DEFAULT_CONFIG)
+Pool.metrics = {
+	acquires = 0,
+	releases = 0,
+	creates = 0,
+	hits = 0,
+	misses = 0,
+	destroyed = 0,
+	evictions = 0,
+}
+Pool.customResetHandlers = {}
+Pool.eventHooks = {}
+Pool.instanceMetadata = {}
+Pool._debugMode = false
+Pool._typeCheckCache = {}
+
+--- Gets cached type information for a class
+--- @param className string -- Class name to check
+--- @return table -- Cached type info
+local function getTypeInfo(className: string): { isGuiObject: boolean, isText: boolean, isImage: boolean }
+	if not Pool._typeCheckCache[className] then
+		local success, testInst = pcall(Instance.new, className)
+		if success and testInst then
+			Pool._typeCheckCache[className] = {
+				isGuiObject = testInst:IsA("GuiObject"),
+				isText = testInst:IsA("TextLabel") or testInst:IsA("TextButton") or testInst:IsA("TextBox"),
+				isImage = testInst:IsA("ImageLabel") or testInst:IsA("ImageButton"),
+			}
+			testInst:Destroy()
+		else
+			Pool._typeCheckCache[className] = {
+				isGuiObject = false,
+				isText = false,
+				isImage = false,
+			}
+		end
+	end
+	return Pool._typeCheckCache[className]
+end
+
+--- Checks if an instance is valid (not destroyed)
+--- @param inst Instance -- Instance to check
+--- @return boolean -- True if valid
+local function isInstanceValid(inst: Instance): boolean
+	local valid = pcall(function()
+		return inst.Parent ~= nil or inst.ClassName ~= nil
+	end)
+	return valid
+end
+
+--- Evicts old instances based on TTL
+--- @param className string -- Class name to check
+local function evictStaleInstances(className: string): ()
+	if not Pool.config.defaultTTL then
+		return
+	end
+
+	local list = Pool.store[className]
+	if not list then
+		return
+	end
+
+	local now = os.clock()
+	local i = 1
+	while i <= #list do
+		local inst = list[i]
+		local metadata = Pool.instanceMetadata[inst]
+		if metadata and metadata.releasedAt then
+			local age = now - metadata.releasedAt
+			if age > Pool.config.defaultTTL then
+				-- Evict stale instance
+				table.remove(list, i)
+				Pool.instanceMetadata[inst] = nil
+				pcall(function()
+					inst:Destroy()
+				end)
+
+				if Pool.config.enableMetrics then
+					Pool.metrics.evictions += 1
+					Pool.metrics.destroyed += 1
+				end
+
+				if Pool.eventHooks.onEvict then
+					pcall(function()
+						Pool.eventHooks.onEvict(inst, "TTL_EXPIRED")
+					end)
+				end
+
+				if Pool._debugMode then
+					debugModule.log("Pool", "Evicted stale instance", {
+						className = className,
+						age = age,
+						ttl = Pool.config.defaultTTL,
+					})
+				end
+				continue
+			end
+		end
+		i += 1
+	end
+end
+
+--- Resets an Instance to its default state
+--- @param inst Instance -- Instance to reset
+local function resetInstance(inst: Instance): ()
+	if not inst then
+		return
+	end
+
+	-- Use custom handler if available
+	local handler = Pool.customResetHandlers[inst.ClassName]
+	if handler then
+		pcall(handler, inst)
+		return
+	end
+
+	-- Get cached type information
+	local typeInfo = getTypeInfo(inst.ClassName)
+
+	pcall(function()
+		-- Clear parent first
+		inst.Parent = nil
+
+		-- Destroy all children
+		local children = inst:GetChildren()
+		for _, child in ipairs(children) do
+			pcall(function()
+				child:Destroy()
+			end)
+		end
+
+		-- Clear text properties (using cached type check)
+		if typeInfo.isText then
+			(inst :: any).Text = ""
+		end
+
+		-- Clear image properties (using cached type check)
+		if typeInfo.isImage then
+			(inst :: any).Image = ""
+		end
+
+		-- Reset GuiObject properties in a single pcall
+		if typeInfo.isGuiObject then
+			local guiObj = inst :: any
+			guiObj.LayoutOrder = 0
+			guiObj.Visible = true
+			guiObj.Size = UDim2.new(0, 0, 0, 0)
+			guiObj.Position = UDim2.new(0, 0, 0, 0)
+			guiObj.AnchorPoint = Vector2.new(0, 0)
+			guiObj.BackgroundTransparency = 0
+		end
+
+		-- Reset name
+		inst.Name = "Pooled" .. inst.ClassName
+
+		-- Clear all attributes (synchronous for immediate cleanup)
+		if inst.GetAttributes then
+			pcall(function()
+				local attrs = inst:GetAttributes()
+				for attrName, _ in pairs(attrs) do
+					pcall(function()
+						inst:SetAttribute(attrName, nil)
+					end)
+				end
+			end)
+		end -- Disconnect all connections stored on the instance
+		local connections = (inst :: any)._connections
+		if connections and type(connections) == "table" then
+			for _, conn in ipairs(connections) do
+				if typeof(conn) == "RBXScriptConnection" then
+					pcall(function()
+						conn:Disconnect()
+					end)
+				end
+			end
+		end
+		(inst :: any)._connections = nil
+	end)
+end
+
+--- Acquires an Instance from the pool
+--- @param className string -- Class name to acquire
+--- @return Instance -- Acquired or newly created Instance
+function Pool.acquire(className: string): Instance
+	if Pool.config.enableMetrics then
+		Pool.metrics.acquires += 1
+	end
+
+	-- Auto-warmup on first acquire
+	if Pool.config.enableAutoWarmup and not Pool.store[className] then
+		Pool.warmup(className, 5)
+	end
+
+	Pool.store[className] = Pool.store[className] or {}
+	local list = Pool.store[className]
+
+	-- Evict stale instances if TTL is enabled
+	if Pool.config.defaultTTL then
+		evictStaleInstances(className)
+	end
+
+	local fromPool = false
+	local inst: Instance
+
+	if #list > 0 then
+		-- Try to get from pool, validate it's not destroyed
+		local attempts = 0
+		while #list > 0 and attempts < 3 do
+			inst = table.remove(list) :: Instance
+			if isInstanceValid(inst) then
+				fromPool = true
+				if Pool.config.enableMetrics then
+					Pool.metrics.hits += 1
+				end
+				break
+			else
+				-- Instance was destroyed, try next
+				Pool.instanceMetadata[inst] = nil
+				attempts += 1
+				if Pool.config.enableMetrics then
+					Pool.metrics.destroyed += 1
+				end
+			end
+		end
+	end
+
+	if not fromPool then
+		-- Create new instance
+		if Pool.config.enableMetrics then
+			Pool.metrics.misses += 1
+			Pool.metrics.creates += 1
+		end
+
+		local ok, result = pcall(function()
+			return Instance.new(className)
+		end)
+		if ok and result then
+			inst = result :: Instance
+		else
+			warn("[Pool] Failed to create instance of class:", className)
+			inst = Instance.new("Frame")
+		end
+	end
+
+	-- Track metadata
+	Pool.instanceMetadata[inst] = {
+		acquiredAt = os.clock(),
+		releasedAt = nil,
+	}
+
+	-- Fire event hook
+	if Pool.eventHooks.onAcquire then
+		pcall(function()
+			Pool.eventHooks.onAcquire(inst, fromPool)
+		end)
+	end
+
+	if Pool._debugMode or (not fromPool and Pool.config.enableDebug) then
+		debugModule.log("Pool", "Acquired instance", {
+			className = className,
+			fromPool = fromPool,
+			poolSize = #list,
+			totalInstances = Pool.getStatistics().totalInstances,
+		})
+	end
+
+	return inst
+end
+
+--- Acquires multiple instances from the pool
+--- @param className string -- Class name to acquire
+--- @param count number -- Number of instances to acquire
+--- @return { Instance } -- Array of acquired instances
+function Pool.acquireMultiple(className: string, count: number): { Instance }
+	local instances = table.create(count)
+	for i = 1, count do
+		instances[i] = Pool.acquire(className)
+	end
+	return instances
+end
+
+--- Releases an Instance back to the pool
+--- @param inst Instance -- Instance to release
+function Pool.release(inst: Instance): ()
+	if not inst or not inst.ClassName then
+		warn("[Pool] Attempted to release invalid instance")
+		return
+	end
+
+	if Pool.config.enableMetrics then
+		Pool.metrics.releases += 1
+	end
+
+	-- Validate instance is not destroyed
+	if not isInstanceValid(inst) then
+		Pool.instanceMetadata[inst] = nil
+		if Pool.config.enableMetrics then
+			Pool.metrics.destroyed += 1
+		end
+		if Pool._debugMode then
+			debugModule.log("Pool", "Cannot release destroyed instance", {
+				className = inst.ClassName,
+			})
+		end
+
+		if Pool.eventHooks.onRelease then
+			pcall(function()
+				Pool.eventHooks.onRelease(inst, false)
+			end)
+		end
+		return
+	end
+
+	Pool.store[inst.ClassName] = Pool.store[inst.ClassName] or {}
+	local list = Pool.store[inst.ClassName]
+
+	-- Check pool size limits
+	local shouldPool = true
+	local evictionReason = ""
+
+	if Pool.config.maxPoolSize and #list >= Pool.config.maxPoolSize then
+		shouldPool = false
+		evictionReason = "MAX_POOL_SIZE"
+	elseif Pool.config.maxTotalSize then
+		local totalSize = Pool.getStatistics().totalInstances
+		if totalSize >= Pool.config.maxTotalSize then
+			shouldPool = false
+			evictionReason = "MAX_TOTAL_SIZE"
+		end
+	end
+
+	if shouldPool then
+		-- Update metadata
+		if not Pool.instanceMetadata[inst] then
+			Pool.instanceMetadata[inst] = {
+				acquiredAt = os.clock(),
+				releasedAt = nil,
+			}
+		end
+		Pool.instanceMetadata[inst].releasedAt = os.clock()
+
+		-- Reset and pool
+		resetInstance(inst)
+		table.insert(list, inst)
+
+		if Pool._debugMode then
+			debugModule.log("Pool", "Released instance to pool", {
+				className = inst.ClassName,
+				poolSize = #list,
+			})
+		end
+	else
+		-- Destroy instead of pooling
+		Pool.instanceMetadata[inst] = nil
+		pcall(function()
+			inst:Destroy()
+		end)
+
+		if Pool.config.enableMetrics then
+			Pool.metrics.evictions += 1
+			Pool.metrics.destroyed += 1
+		end
+
+		if Pool.eventHooks.onEvict then
+			pcall(function()
+				Pool.eventHooks.onEvict(inst, evictionReason)
+			end)
+		end
+
+		if Pool._debugMode then
+			debugModule.log("Pool", "Evicted instance (limit reached)", {
+				className = inst.ClassName,
+				reason = evictionReason,
+				poolSize = #list,
+			})
+		end
+	end
+
+	-- Fire release event hook
+	if Pool.eventHooks.onRelease then
+		pcall(function()
+			Pool.eventHooks.onRelease(inst, shouldPool)
+		end)
+	end
+end
+
+--- Releases multiple instances back to the pool
+--- @param instances { Instance } -- Array of instances to release
+function Pool.releaseMultiple(instances: { Instance }): ()
+	for _, inst in ipairs(instances) do
+		Pool.release(inst)
+	end
+end
+
+--- Clears Instances from the pool
+--- @param className string? -- Optional class name to clear (nil = clear all)
+function Pool.clear(className: string?): ()
+	local totalCleared = 0
+
+	if className then
+		-- Clear specific class
+		local list = Pool.store[className]
+		if list then
+			totalCleared = #list
+			for _, inst in ipairs(list) do
+				Pool.instanceMetadata[inst] = nil
+				pcall(function()
+					inst:Destroy()
+				end)
+			end
+			Pool.store[className] = {}
+		end
+	else
+		-- Clear all
+		for cls, list in pairs(Pool.store) do
+			totalCleared += #list
+			for _, inst in ipairs(list) do
+				Pool.instanceMetadata[inst] = nil
+				pcall(function()
+					inst:Destroy()
+				end)
+			end
+			Pool.store[cls] = {}
+		end
+	end
+
+	if Pool.config.enableMetrics then
+		Pool.metrics.destroyed += totalCleared
+	end
+
+	-- Fire event hook
+	if Pool.eventHooks.onClear then
+		pcall(function()
+			Pool.eventHooks.onClear(totalCleared)
+		end)
+	end
+
+	if Pool._debugMode or Pool.config.enableDebug then
+		debugModule.log("Pool", "Cleared pool", {
+			className = className or "ALL",
+			instancesDestroyed = totalCleared,
+		})
+	end
+end
+
+--- Updates pool configuration
+--- @param config PoolConfig -- Configuration options
+function Pool.configure(config: PoolConfig): ()
+	for key, value in pairs(config) do
+		if Pool.config[key] ~= nil then
+			(Pool.config :: any)[key] = value
+		end
+	end
+
+	Pool._debugMode = Pool.config.enableDebug == true
+
+	if Pool._debugMode then
+		debugModule.log("Pool", "Configuration updated", config)
+	end
+end
+
+--- Pre-populates the pool with instances
+--- @param className string -- Class name to warmup
+--- @param count number -- Number of instances to create
+function Pool.warmup(className: string, count: number): ()
+	Pool.store[className] = Pool.store[className] or {}
+	local list = Pool.store[className]
+
+	local created = 0
+	for _ = 1, count do
+		local ok, inst = pcall(function()
+			return Instance.new(className)
+		end)
+		if ok and inst then
+			resetInstance(inst :: Instance)
+			table.insert(list, inst :: Instance)
+			created += 1
+		end
+	end
+
+	if Pool.config.enableMetrics then
+		Pool.metrics.creates += created
+	end
+
+	if Pool._debugMode or Pool.config.enableDebug then
+		debugModule.log("Pool", "Warmup completed", {
+			className = className,
+			requested = count,
+			created = created,
+			poolSize = #list,
+		})
+	end
+end
+
+--- Gets detailed pool statistics
+--- @return PoolStatistics -- Current statistics
+function Pool.getStatistics(): PoolStatistics
+	local totalInstances = 0
+	local poolsByClass = {}
+
+	for cls, list in pairs(Pool.store) do
+		poolsByClass[cls] = #list
+		totalInstances += #list
+	end
+
+	local hitRate = 0
+	if Pool.metrics.acquires > 0 then
+		hitRate = Pool.metrics.hits / Pool.metrics.acquires
+	end
+
+	return {
+		totalInstances = totalInstances,
+		poolsByClass = poolsByClass,
+		metrics = table.clone(Pool.metrics),
+		hitRate = hitRate,
+	}
+end
+
+--- Validates pool health and removes invalid instances
+--- @return boolean -- True if pool is healthy
+function Pool.validateHealth(): boolean
+	local removedCount = 0
+	local totalChecked = 0
+
+	for _, list in pairs(Pool.store) do
+		local i = 1
+		while i <= #list do
+			totalChecked += 1
+			local inst = list[i]
+			if not isInstanceValid(inst) then
+				table.remove(list, i)
+				Pool.instanceMetadata[inst] = nil
+				removedCount += 1
+
+				if Pool.config.enableMetrics then
+					Pool.metrics.destroyed += 1
+				end
+
+				if Pool.eventHooks.onEvict then
+					pcall(function()
+						Pool.eventHooks.onEvict(inst, "HEALTH_CHECK_FAILED")
+					end)
+				end
+			else
+				i += 1
+			end
+		end
+	end
+
+	local isHealthy = removedCount == 0
+
+	if Pool._debugMode or (not isHealthy and Pool.config.enableDebug) then
+		debugModule.log("Pool", "Health check completed", {
+			totalChecked = totalChecked,
+			removedCount = removedCount,
+			isHealthy = isHealthy,
+		})
+	end
+
+	return isHealthy
+end
+
+--- Creates a snapshot of the current pool state
+--- @return { [string]: { Instance } } -- Pool snapshot
+function Pool.createSnapshot(): { [string]: { Instance } }
+	local snapshot = {}
+	for className, list in pairs(Pool.store) do
+		snapshot[className] = table.clone(list)
+	end
+
+	if Pool._debugMode then
+		local totalInstances = 0
+		local classNames = {}
+		for className, list in pairs(snapshot) do
+			totalInstances += #list
+			table.insert(classNames, className)
+		end
+		debugModule.log("Pool", "Snapshot created", {
+			classes = table.concat(classNames, ", "),
+			totalInstances = totalInstances,
+		})
+	end
+
+	return snapshot
+end
+
+--- Restores pool from a snapshot
+--- @param snapshot { [string]: { Instance } } -- Pool snapshot to restore
+function Pool.restoreSnapshot(snapshot: { [string]: { Instance } }): ()
+	-- Clear current pool
+	Pool.clear()
+
+	-- Restore from snapshot
+	for className, list in pairs(snapshot) do
+		Pool.store[className] = table.clone(list)
+	end
+
+	if Pool._debugMode then
+		local totalInstances = 0
+		local classNames = {}
+		for className, list in pairs(Pool.store) do
+			totalInstances += #list
+			table.insert(classNames, className)
+		end
+		debugModule.log("Pool", "Snapshot restored", {
+			classes = table.concat(classNames, ", "),
+			totalInstances = totalInstances,
+		})
+	end
+end
+
+--- Sets a custom reset handler for a class
+--- @param className string -- Class name
+--- @param handler ResetHandler -- Custom reset function
+function Pool.setResetHandler(className: string, handler: ResetHandler): ()
+	Pool.customResetHandlers[className] = handler
+
+	if Pool._debugMode then
+		debugModule.log("Pool", "Custom reset handler registered", {
+			className = className,
+		})
+	end
+end
+
+--- Sets an event hook
+--- @param hookName string -- Hook name (onAcquire, onRelease, onClear, onEvict)
+--- @param handler function -- Callback function
+function Pool.setEventHook(hookName: string, handler: (...any) -> ()): ()
+	if hookName == "onAcquire" or hookName == "onRelease" or hookName == "onClear" or hookName == "onEvict" then
+		(Pool.eventHooks :: any)[hookName] = handler
+
+		if Pool._debugMode then
+			debugModule.log("Pool", "Event hook registered", {
+				hookName = hookName,
+			})
+		end
+	else
+		warn("[Pool] Invalid hook name:", hookName)
+	end
+end
+
