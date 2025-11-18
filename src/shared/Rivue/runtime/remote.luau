@@ -126,3 +126,147 @@ end
 -- Payload validation helpers
 local MAX_PAYLOAD_SIZE = 20000 -- 20KB limit
 
+local function validatePayload(payload: any): (boolean, string?)
+	-- Size check via JSON serialization
+	local ok, jsonStr = pcall(function()
+		return HttpService:JSONEncode(payload)
+	end)
+
+	if not ok then
+		return false, "payload_not_serializable"
+	end
+
+	if #jsonStr > MAX_PAYLOAD_SIZE then
+		return false, "payload_too_large"
+	end
+
+	-- Type validation - only allow safe types
+	local function isSafeType(val: any, depth: number): boolean
+		if depth > 10 then
+			return false
+		end -- prevent deep nesting
+		local t = type(val)
+		if t == "string" or t == "number" or t == "boolean" or t == "nil" then
+			return true
+		elseif t == "table" then
+			for k, v in pairs(val) do
+				if not isSafeType(k, depth + 1) or not isSafeType(v, depth + 1) then
+					return false
+				end
+			end
+			return true
+		end
+		return false
+	end
+
+	if not isSafeType(payload, 0) then
+		return false, "payload_unsafe_type"
+	end
+
+	return true, nil
+end
+
+--- Sends a request to server and waits for response with timeout
+--- @param actionName string -- Action identifier for the request
+--- @param payload any -- Data to send with the request
+--- @param timeout number? -- Optional timeout in seconds (default: 10)
+--- @return any? -- Response data if successful
+--- @return string? -- Error message if failed
+function Remote.request(actionName: string, payload: any, timeout: number?): (any?, string?)
+	local payloadSize = 0
+	if payload and type(payload) == "table" then
+		for _ in pairs(payload) do
+			payloadSize = payloadSize + 1
+		end
+	end
+	debugModule.log("Remote", "Sending request to server", {
+		action = actionName,
+		timeoutSec = timeout or 10,
+		payloadFields = payloadSize,
+	})
+	-- Validate action name
+	if type(actionName) ~= "string" or #actionName == 0 or #actionName > 100 then
+		return nil, "invalid_action_name"
+	end
+
+	-- Validate payload
+	local valid, validErr = validatePayload(payload)
+	if not valid then
+		return nil, validErr
+	end
+
+	local timeoutValue = timeout or 10
+	local reqId = HttpService:GenerateGUID(false)
+	local reqEv = getRequestEvent()
+	local resEv = getResponseEvent()
+	local promiseResolved = false
+	local result: RemoteResponse? = nil
+	local conn: RBXScriptConnection?
+	local start = tick()
+
+	conn = resEv.OnClientEvent:Connect(function(resp: RemoteResponse)
+		if resp and resp.id == reqId then
+			promiseResolved = true
+			result = resp
+
+			if conn then
+				conn:Disconnect()
+			end
+		end
+	end)
+
+	reqEv:FireServer({ action = actionName, payload = payload, id = reqId })
+
+	while not promiseResolved and (tick() - start) < timeoutValue do
+		task.wait(0.05)
+	end
+
+	if not promiseResolved then
+		if conn then
+			conn:Disconnect()
+		end
+		debugModule.log("Remote", "Request timed out", { action = actionName, timeout = timeoutValue })
+		return nil, "timeout"
+	end
+
+	if result and result.ok then
+		debugModule.log("Remote", "Request successful", { action = actionName })
+		return result.data, nil
+	else
+		debugModule.log(
+			"Remote",
+			"Request failed",
+			{ action = actionName, error = result and result.error or "unknown" }
+		)
+		return nil, if result then result.error else "unknown error"
+	end
+end
+
+--- Fires a one-way event to server (no response expected)
+--- @param actionName string -- Action identifier
+--- @param payload any -- Data to send
+--- @return
+function Remote.fire(actionName: string, payload: any): ()
+	debugModule.log("Remote", "Firing one-way event to server", { action = actionName })
+	local reqEv = getRequestEvent()
+	reqEv:FireServer({ action = actionName, payload = payload })
+end
+
+--- Listens for server events on a named RemoteEvent
+--- @param name string -- Name of the RemoteEvent to listen to
+--- @param fn (...any) -> () -- Callback function to execute
+--- @return RBXScriptConnection -- Connection that can be disconnected
+function Remote.on(name: string, fn: (...any) -> ()): RBXScriptConnection
+	debugModule.log("Remote", "Registering server event listener", { eventName = name })
+	local folder = getFolder()
+	local ev = folder:FindFirstChild(name) :: RemoteEvent?
+	if not ev then
+		local newEv = Instance.new("RemoteEvent")
+		newEv.Name = name
+		newEv.Parent = folder
+		return newEv.OnClientEvent:Connect(fn :: any)
+	end
+	return ev.OnClientEvent:Connect(fn :: any)
+end
+
+return Remote
