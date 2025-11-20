@@ -171,3 +171,47 @@ local function runAllTests(): TestRunResult
 	return results
 end
 
+local function outputJSON(results: TestRunResult): ()
+	local json = HttpService:JSONEncode(results)
+	print("\n" .. string.rep("=", 60))
+	print("TEST RESULTS (JSON)")
+	print(string.rep("=", 60))
+	print(json)
+	print(string.rep("=", 60))
+
+	-- Write to ReplicatedStorage for external tools to read
+	local storage = ReplicatedStorage:FindFirstChild("TestResults")
+	if not storage then
+		storage = Instance.new("StringValue")
+		storage.Name = "TestResults"
+		storage.Parent = ReplicatedStorage
+	end
+	(storage :: StringValue).Value = json
+end
+
+local function printSummary(results: TestRunResult): ()
+	print("\n" .. string.rep("=", 60))
+	print("TEST SUMMARY")
+	print(string.rep("=", 60))
+	print(string.format("Total Passed: %d", results.totalPassed))
+	print(string.format("Total Failed: %d", results.totalFailed))
+	print(
+		string.format("Success Rate: %.1f%%", results.totalPassed / (results.totalPassed + results.totalFailed) * 100)
+	)
+	print(string.rep("=", 60))
+
+	if results.totalFailed > 0 then
+		print("\n⚠️  Some tests failed - see details above")
+	else
+		print("\n🎉 All tests passed!")
+	end
+end
+
+-- Auto-run tests when script loads
+print("\n" .. string.rep("=", 60))
+print("RUNNING ALL TESTS")
+print(string.rep("=", 60) .. "\n")
+
+local results = runAllTests()
+outputJSON(results)
+printSummary(results)
