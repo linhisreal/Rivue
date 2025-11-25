@@ -220,3 +220,98 @@ local Counter = Rivue.defineComponent({
 	end,
 })
 
+--[[
+    Parent Component - Demonstrates ctx.expose() usage via template refs
+]]
+local ParentComponent = Rivue.defineComponent({
+	name = "ParentComponent",
+
+	setup = function()
+		-- Template refs to access child components via exposed API
+		local counter1Ref = ref(nil)
+		local counter2Ref = ref(nil)
+
+		onMounted(function()
+			print("\n=== Parent Component Mounted ===")
+			print("Testing ctx.expose() API via template refs:\n")
+
+			-- Wait a bit for children to mount
+			task.wait(1)
+
+			if counter1Ref.value then
+				print("Counter 1 initial count:", counter1Ref.value.getCount())
+				print("Incrementing counter 1...")
+				counter1Ref.value.increment()
+				counter1Ref.value.increment()
+				print("Counter 1 new count:", counter1Ref.value.getCount())
+			end
+
+			task.wait(1)
+
+			if counter2Ref.value then
+				print("\nCounter 2 initial count:", counter2Ref.value.getCount())
+				print("Decrementing counter 2...")
+				counter2Ref.value.decrement()
+				print("Counter 2 new count:", counter2Ref.value.getCount())
+				print("\nCounter 2 lifecycle logs:")
+				for i, log in ipairs(counter2Ref.value.getLogs()) do
+					print(string.format("  %d. %s at %.3fs", i, log.event, log.timestamp))
+				end
+			end
+		end)
+
+		return function()
+			return h("ScreenGui", {}, {
+				-- Counter 1: Uses default props
+				h(Counter, {
+					ref = counter1Ref,
+					label = "Counter A",
+					color = "blue",
+					-- Non-declared props go to attrs
+					customAttr1 = "test1",
+					customAttr2 = 42,
+				}),
+
+				-- Counter 2: Overrides defaults with custom config
+				h(Counter, {
+					ref = counter2Ref,
+					label = "Counter B",
+					initialCount = 5,
+					config = {
+						step = 2,
+						max = 20,
+					},
+					color = "red",
+					-- Non-declared props go to attrs
+					dataId = "counter-b",
+					testFlag = true,
+				}),
+			})
+		end
+	end,
+})
+
+--[[
+    Test Execution
+]]
+print("\n========================================")
+print("Vue 3 Component Enhancements Test Suite")
+print("========================================\n")
+
+print("Testing Features:")
+print("1. Default prop values (primitive + factory)")
+print("2. Prop validators (custom validation)")
+print("3. ctx.expose() API (template refs)")
+print("4. ctx.attrs (non-declared props)")
+print("5. Before* lifecycle hooks (onBeforeMount/Update/Unmount)\n")
+
+return {
+	Counter = Counter,
+	ParentComponent = ParentComponent,
+
+	-- Test runner
+	runTest = function(parent: Instance)
+		print("Mounting test application...")
+		return Rivue.mount(ParentComponent, parent)
+	end,
+}
