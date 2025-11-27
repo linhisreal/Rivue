@@ -259,3 +259,111 @@ Rivue.directive("tooltip", {
 
 ---
 
+## Examples
+
+### Todo List Application
+
+```lua
+local Rivue = require(game.ReplicatedStorage.Rivue)
+
+local TodoApp = Rivue.defineComponent({
+    setup = function()
+        local todos = Rivue.ref({})
+        local newTodoText = Rivue.ref("")
+        
+        local addTodo = function()
+            if newTodoText.value ~= "" then
+                table.insert(todos.value, {
+                    id = #todos.value + 1,
+                    text = newTodoText.value,
+                    done = false
+                })
+                newTodoText.value = ""
+            end
+        end
+        
+        local toggleTodo = function(id)
+            for _, todo in todos.value do
+                if todo.id == id then
+                    todo.done = not todo.done
+                    break
+                end
+            end
+        end
+        
+        return { todos = todos, newTodoText = newTodoText, addTodo = addTodo, toggleTodo = toggleTodo }
+    end,
+    
+    template = function(props, ctx)
+        return Rivue.h("ScreenGui", {}, {
+            Rivue.h("Frame", { Size = UDim2.new(1, 0, 1, 0) }, {
+                -- Input field
+                Rivue.h("TextBox", {
+                    PlaceholderText = "Enter todo...",
+                    Text = ctx.newTodoText.value,
+                    ["v-model"] = Rivue.vModelText(ctx.newTodoText)
+                }),
+                
+                -- Add button
+                Rivue.h("TextButton", {
+                    Text = "Add",
+                    [Rivue.on.Activated] = ctx.addTodo
+                }),
+                
+                -- Todo list
+                Rivue.hFor(ctx.todos.value, function(todo)
+                    return Rivue.h("Frame", { key = todo.id }, {
+                        Rivue.h("TextLabel", { 
+                            Text = todo.text,
+                            TextStrikethrough = todo.done
+                        }),
+                        Rivue.h("TextButton", {
+                            Text = todo.done and "✓" or "○",
+                            [Rivue.on.Activated] = function()
+                                ctx.toggleTodo(todo.id)
+                            end
+                        })
+                    })
+                end)
+            })
+        })
+    end
+})
+
+Rivue.mount(TodoApp, game.Players.LocalPlayer.PlayerGui)
+```
+
+### Async Data Fetching with Suspense
+
+```lua
+local Rivue = require(game.ReplicatedStorage.Rivue)
+
+local AsyncUserProfile = Rivue.defineAsyncComponent({
+    loader = function()
+        -- Simulate API call
+        task.wait(2)
+        return Rivue.defineComponent({
+            template = function()
+                return Rivue.h("TextLabel", { Text = "User: Alice" })
+            end
+        })
+    end,
+    loadingComponent = Rivue.h("TextLabel", { Text = "Loading..." }),
+    errorComponent = Rivue.h("TextLabel", { Text = "Error loading user" }),
+    delay = 200,
+    timeout = 5000
+})
+
+local App = Rivue.h(Rivue.Suspense, {
+    fallback = Rivue.h("TextLabel", { Text = "Fetching data..." })
+}, {
+    Rivue.h(AsyncUserProfile)
+})
+
+Rivue.mount(App, game.Players.LocalPlayer.PlayerGui)
+```
+
+For more examples, check the [tests/](tests/) directory.
+
+---
+
