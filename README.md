@@ -459,3 +459,83 @@ Open an issue on our [GitHub repository](https://github.com/linhisreal/Rivue/iss
 
 ---
 
+## Contributing
+
+We welcome contributions from the community! Here's how you can help:
+
+### Ways to Contribute
+
+- **Report Bugs**: [Open an issue](https://github.com/linhisreal/Rivue/issues/new?template=bug_report.md)
+- **Request Features**: [Submit a feature request](https://github.com/linhisreal/Rivue/issues/new?template=feature_request.md)
+- **Improve Documentation**: Help make our docs clearer and more comprehensive
+- **Submit Pull Requests**: Fix bugs or add features
+
+### Development Setup
+
+1. Clone the repository:
+
+```bash
+git clone https://github.com/linhisreal/Rivue.git
+cd rivue
+```
+
+2. Install dependencies (if using Wally):
+
+```bas
+wally install
+```
+
+3. Open the project in Roblox Studio using Rojo:
+   
+
+```bash
+rojo serve
+```
+
+1. Make your changes and test thoroughly
+
+2. Submit a pull request with a clear description of your changes
+
+### Code Style Guidelines
+
+- Follow strict Luau typing
+- Use descriptive variable and function names
+- Add comments for complex logic
+- Write tests for new features
+- Keep functions focused and single-purpose
+- Update documentation for API changes
+
+---
+
+## License
+
+This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) file for details.
+
+You are free to:
+
+- ✅ Use commercially
+- ✅ Modify
+- ✅ Distribute
+- ✅ Private use
+
+Under the conditions that you:
+
+- 📋 Include the original copyright notice
+- 📋 Include the license text
+
+---
+
+## Acknowledgments
+
+- **Vue.js Team**: For the amazing reactive framework that inspired Rivue
+- **Roblox**: For the Luau programming language and platform
+- **Contributors**: Everyone who has contributed to making Rivue better
+
+### Built With
+
+- [Luau](https://luau-lang.org/) - The programming language
+- [Rojo](https://rojo.space/) - Project management and sync
+- [Aftman](https://github.com/LPGhatguy/aftman) - Toolchain manager
+
+---
+
