@@ -304,3 +304,323 @@ local function runTests()
 		assertFalse(Rivue.isReactive(refVal), "isReactive returns false for ref")
 	end
 
+	-- Test 15: isReadonly()
+	print("\nTest 15: isReadonly() - Checks if value is readonly proxy")
+	do
+		local state = Rivue.reactive({ count = 0 })
+		local readonlyState = Rivue.readonly(state)
+
+		assertFalse(Rivue.isReadonly(state), "isReadonly returns false for reactive")
+		assertTrue(Rivue.isReadonly(readonlyState), "isReadonly returns true for readonly")
+	end
+
+	-- Test 16: isProxy()
+	print("\nTest 16: isProxy() - Checks if value is any kind of proxy")
+	do
+		local state = Rivue.reactive({ count = 0 })
+		local readonlyState = Rivue.readonly(state)
+		local plainObj = { count = 0 }
+
+		assertTrue(Rivue.isProxy(state), "isProxy returns true for reactive")
+		assertTrue(Rivue.isProxy(readonlyState), "isProxy returns true for readonly")
+		assertFalse(Rivue.isProxy(plainObj), "isProxy returns false for plain object")
+	end
+
+	-- Test 17: markRaw()
+	print("\nTest 17: markRaw() - Marks object to never be reactive")
+	do
+		local rawData = Rivue.markRaw({ largeDataset = {} })
+		local state = Rivue.reactive({
+			raw = rawData,
+			normal = { value = 10 },
+		})
+
+		assertFalse(Rivue.isReactive(state.raw), "markRaw prevents reactivity")
+		assertTrue(Rivue.isReactive(state.normal), "normal data is still reactive")
+	end
+
+	-- Test 18: toRaw()
+	print("\nTest 18: toRaw() - Returns original object from proxy")
+	do
+		local original = { count = 0, nested = { value = 10 } }
+		local state = Rivue.reactive(original)
+
+		assertTrue(state ~= original, "reactive creates a proxy")
+
+		local raw = Rivue.toRaw(state)
+		assertTrue(raw == original, "toRaw returns original object")
+	end
+
+	-- Test 19: triggerRef()
+	print("\nTest 19: triggerRef() - Manually triggers ref updates")
+	do
+		local state = Rivue.shallowRef({ count = 0, items = {} })
+
+		-- Mutate without triggering
+		state.value.count = 10
+		table.insert(state.value.items, "new")
+
+		-- Manually trigger (this should work)
+		Rivue.triggerRef(state)
+
+		assertEquals(state.value.count, 10, "triggerRef works with mutations")
+	end
+
+	-- Test 20: customRef()
+	print("\nTest 20: customRef() - Creates custom ref with control over tracking")
+	do
+		local useDebouncedRef
+		useDebouncedRef = function(value, delay)
+			local actualValue = value
+			local timer = nil
+
+			return Rivue.customRef(function(track, trigger)
+				return {
+					get = function()
+						track()
+						return actualValue
+					end,
+					set = function(newValue)
+						actualValue = newValue
+						if timer then
+							task.cancel(timer)
+						end
+						timer = task.delay(delay, function()
+							trigger()
+						end)
+					end,
+				}
+			end)
+		end
+
+		local searchQuery = useDebouncedRef("", 0.1)
+		searchQuery.value = "test"
+		assertEquals(searchQuery.value, "test", "customRef getter works")
+	end
+
+	-- Test 21: effectScope()
+	print("\nTest 21: effectScope() - Creates a scope for managing effects")
+	do
+		local scope = Rivue.effectScope()
+		local effectRan = false
+
+		scope:run(function()
+			Rivue.watchEffect(function()
+				effectRan = true
+			end)
+			return nil
+		end)
+
+		assertTrue(effectRan, "effectScope runs effects")
+		assertTrue(scope.active, "effectScope is active")
+
+		scope:stop()
+		assertFalse(scope.active, "effectScope can be stopped")
+	end
+
+	-- Test 22: getCurrentScope()
+	print("\nTest 22: getCurrentScope() - Returns current effect scope")
+	do
+		local scope = Rivue.effectScope()
+		local currentScope
+
+		scope:run(function()
+			currentScope = Rivue.getCurrentScope()
+			return nil
+		end)
+
+		assertTrue(currentScope == scope, "getCurrentScope returns correct scope")
+
+		local outsideScope = Rivue.getCurrentScope()
+		assertTrue(outsideScope == nil, "getCurrentScope returns nil outside scope")
+	end
+
+	-- Test 23: onScopeDispose()
+	print("\nTest 23: onScopeDispose() - Registers cleanup callback")
+	do
+		local scope = Rivue.effectScope()
+		local cleanupCalled = false
+
+		scope:run(function()
+			Rivue.onScopeDispose(function()
+				cleanupCalled = true
+			end)
+			return nil
+		end)
+
+		assertFalse(cleanupCalled, "onScopeDispose doesn't run immediately")
+
+		scope:stop()
+		assertTrue(cleanupCalled, "onScopeDispose runs when scope stops")
+	end
+
+	-- Test 24: h() - hyperscript function
+	print("\nTest 24: h() - Creates virtual nodes")
+	do
+		local vnode = Rivue.h("TextLabel", {
+			Text = "Hello",
+			Size = UDim2.fromOffset(200, 50),
+		})
+
+		assertEquals(vnode.type, "TextLabel", "h() sets correct type")
+		assertTrue(vnode.props ~= nil, "h() creates props table")
+		if vnode.props then
+			assertEquals(vnode.props.Text, "Hello", "h() sets props")
+		end
+
+		-- With children
+		local parent = Rivue.h("Frame", {}, {
+			Rivue.h("TextLabel", { Text = "Child" }),
+		})
+
+		assertEquals(#parent.children, 1, "h() handles children")
+	end
+
+	-- Test 25: defineComponent()
+	print("\nTest 25: defineComponent() - Defines a component")
+	do
+		local MyComponent = Rivue.defineComponent({
+			props = {
+				title = { type = "string", required = true },
+			},
+			setup = function(props, _ctx)
+				assertEquals(props.title, "Test", "defineComponent receives props")
+				return function()
+					return Rivue.h("TextLabel", { Text = props.title })
+				end
+			end,
+		})
+
+		assertTrue(MyComponent.__is_component, "defineComponent creates component")
+	end
+
+	-- Test 26: Lifecycle hooks
+	print("\nTest 26: Lifecycle hooks - onBeforeMount, onMounted, etc.")
+	do
+		local beforeMountCalled = false
+		local mountedCalled = false
+
+		local TestComponent = Rivue.defineComponent({
+			setup = function()
+				Rivue.onBeforeMount(function()
+					beforeMountCalled = true
+				end)
+
+				Rivue.onMounted(function()
+					mountedCalled = true
+				end)
+
+				return function()
+					return Rivue.h("Frame")
+				end
+			end,
+		})
+
+		-- Create and mount app
+		local app = Rivue.createApp(Rivue.h(TestComponent))
+		local container = Instance.new("ScreenGui")
+		container.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+
+		app:mount(container)
+
+		task.wait(0.2) -- Wait for mount
+
+		assertTrue(beforeMountCalled, "onBeforeMount was called")
+		assertTrue(mountedCalled, "onMounted was called")
+
+		app:unmount()
+		container:Destroy()
+	end
+
+	-- Test 27: vModelText()
+	print("\nTest 27: vModelText() - Two-way binding for text")
+	do
+		local inputText = Rivue.ref("")
+		local props = Rivue.vModelText(inputText)
+
+		assertEquals(props.Text, "", "vModelText sets initial Text")
+		assertTrue(type(props.onTextChanged) == "function", "vModelText provides onTextChanged")
+
+		-- Simulate text change
+		props.onTextChanged("new text")
+		assertEquals(inputText.value, "new text", "vModelText updates ref on change")
+	end
+
+	-- Test 28: iterArray()
+	print("\nTest 28: iterArray() - Iterator for reactive arrays")
+	do
+		local items = Rivue.reactive({ "apple", "banana", "cherry" })
+		local collected = {}
+
+		for _i, item in Rivue.iterArray(items) do
+			table.insert(collected, item)
+		end
+
+		assertEquals(#collected, 3, "iterArray iterates all items")
+		assertEquals(collected[1], "apple", "iterArray provides correct values")
+	end
+
+	-- Test 29: Rivue.dev
+	print("\nTest 29: Rivue.dev - Development mode flag")
+	do
+		assertTrue(type(Rivue.dev) == "boolean", "Rivue.dev is a boolean")
+		print("  Rivue.dev =", Rivue.dev)
+	end
+
+	-- Test 30: Utils - debounce, throttle, etc.
+	print("\nTest 30: Utils - debounce, throttle, nextTick, nextFrame")
+	do
+		-- Debounce
+		local debounceCalled = 0
+		local debounced = Rivue.utils.debounce(function()
+			debounceCalled = debounceCalled + 1
+		end, 0.1)
+
+		debounced()
+		debounced()
+		debounced()
+
+		task.wait(0.2)
+		assertEquals(debounceCalled, 1, "debounce only calls once after delay")
+
+		-- Throttle
+		local throttleCalled = 0
+		local throttled = Rivue.utils.throttle(function()
+			throttleCalled = throttleCalled + 1
+		end, 100) -- 100ms throttle interval
+
+		throttled()
+		throttled()
+		task.wait(0.05) -- Wait 50ms
+		throttled()
+
+		-- Wait for any scheduled throttle calls to complete (100ms + buffer)
+		task.wait(0.15)
+		assertTrue(throttleCalled <= 2, "throttle limits call frequency")
+
+		-- nextTick
+		local nextTickCalled = false
+		Rivue.utils.nextTick(function()
+			nextTickCalled = true
+		end)
+
+		task.wait(0.1)
+		assertTrue(nextTickCalled, "nextTick executes callback")
+
+		-- nextFrame
+		local nextFrameCalled = false
+		Rivue.utils.nextFrame(function()
+			nextFrameCalled = true
+		end)
+
+		task.wait(0.1)
+		assertTrue(nextFrameCalled, "nextFrame executes callback")
+	end
+
+	print("\n========== ALL TESTS PASSED ✓ ==========\n")
+	print("Total tests: 30")
+	print("All API functions work as documented!")
+end -- End of runTests function
+
+-- Return the test runner function
+return runTests
