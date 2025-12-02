@@ -539,3 +539,93 @@ Under the conditions that you:
 
 ---
 
+## Support the Project
+
+<div align="center">
+
+If you find Rivue helpful, consider supporting its development:
+
+[![Star on GitHub](https://img.shields.io/github/stars/linhisreal/Rivue?style=social)](https://github.com/linhisreal/Rivue)
+[![Sponsor](https://img.shields.io/badge/Sponsor-red.svg?style=for-the-badge)](https://github.com/sponsors/linhisreal)
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-yellow.svg?style=for-the-badge)](https://buymeacoffee.com/linhisreal)
+
+</div>
+
+### Ways to Support
+
+- **Star the repository** to show your support
+- **Report bugs** to help us improve
+- **Improve documentation** for better developer experience
+- **Contribute code** to add features or fix issues
+- **Spread the word** on social media and developer communities
+- **Sponsor the project** to fund continued development
+
+---
+
+## Links
+
+- [Full Documentation](docs/API.md)
+- [Issue Tracker](https://github.com/linhisreal/Rivue/issues)
+- [Discussions](https://github.com/linhisreal/Rivue/discussions)
+- [Releases](https://github.com/linhisreal/Rivue/releases)
+- [Star History](https://star-history.com/#linhisreal/Rivue)
+
+---
+
+## Project Stats
+
+<div align="center">
+
+![GitHub stars](https://img.shields.io/github/stars/linhisreal/Rivue?style=for-the-badge&logo=github)
+![GitHub forks](https://img.shields.io/github/forks/linhisreal/Rivue?style=for-the-badge&logo=github)
+![GitHub watchers](https://img.shields.io/github/watchers/linhisreal/Rivue?style=for-the-badge&logo=github)
+
+![GitHub issues](https://img.shields.io/github/issues/linhisreal/Rivue?style=for-the-badge)
+![GitHub pull requests](https://img.shields.io/github/issues-pr/linhisreal/Rivue?style=for-the-badge)
+![GitHub last commit](https://img.shields.io/github/last-commit/linhisreal/Rivue?style=for-the-badge)
+![GitHub commit activity](https://img.shields.io/github/commit-activity/m/linhisreal/Rivue?style=for-the-badge)
+
+</div>
+
+### GitHub Activity
+
+[![Star History Chart](https://api.star-history.com/svg?repos=linhisreal/Rivue&type=Date)](https://star-history.com/#linhisreal/Rivue&Date)
+
+### Contributors
+
+<div align="center">
+
+<a href="https://github.com/linhisreal/Rivue/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=linhisreal/Rivue" />
+</a>
+
+*Made with [contrib.rocks](https://contrib.rocks)*
+
+</div>
+
+---
+
+## Roadmap
+
+### Version 2.2 (Planned)
+
+- [ ] TypeScript definition file generation
+- [ ] Developer tools integration
+- [ ] Animation system improvements
+- [ ] Performance profiler
+
+### Version 3.0 (Future)
+
+- [ ] Hot module replacement (HMR)
+- [ ] Plugin system
+- [ ] Official UI component library
+
+---
+
+<div align="center">
+
+**Made with ❤️ by the Rivue community**
+
+[⬆ Back to Top](#-rivue)
+
+</div>
