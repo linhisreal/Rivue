@@ -3645,3 +3645,1239 @@ end
 
 ---
 
+## Rivue Configuration
+
+### `Rivue.dev: boolean`
+
+Automatically set to `true` in Roblox Studio, `false` in published games.
+
+```lua
+if Rivue.dev then
+    print("Running in development mode")
+end
+```
+
+### `Rivue.debug: boolean`
+
+Controls verbose debug logging across Rivue. Automatically set to `Rivue.dev` by default.
+
+When enabled, Rivue logs detailed information about:
+
+- Scheduler job queuing, flushing, and deduplication
+- Reactivity trigger chains and effect runs
+- Utility function timing (throttle/debounce execution)
+- Performance measurements
+
+```lua
+-- Enable debug logging (even in published games)
+Rivue.debug = true
+
+-- Disable debug logging (even in Studio)
+Rivue.debug = false
+
+-- Check debug status
+if Rivue.debug then
+    print("Debug logging is enabled")
+end
+```
+
+**Debug Output Example:**
+
+```txt
+[Rivue:DEBUG:Scheduler] Queueing job { mode = "micro" }
+[Rivue:DEBUG:Scheduler] Added to micro queue { queueSize = 3 }
+[Rivue:DEBUG:Scheduler] Scheduling micro flush
+[Rivue:DEBUG:Scheduler] Flushing micro queue { jobCount = 3 }
+[Rivue:DEBUG:Scheduler] Micro queue flush complete { executed = 3 }
+[Rivue:DEBUG:Performance] FlushMicro took 0.152ms
+```
+
+**Performance Impact:** Debug logging has minimal overhead when disabled (single boolean check). When enabled, expect ~5-10% performance impact due to string formatting and print calls.
+
+**Recommendation:** Keep debug logging disabled in production for better performance. Enable selectively for troubleshooting.
+
+### `Rivue.log(level: string, message: string, data: any?)`
+
+Structured logging helper that only outputs when `Rivue.dev = true`.
+
+```lua
+-- Only prints in Studio
+Rivue.log("info", "Component mounted")
+Rivue.log("warn", "Slow render detected", { duration = 50 })
+Rivue.log("error", "Failed to load data")
+```
+
+**Parameters:**
+
+- `level`: "info", "warn", or "error"
+- `message`: Log message
+- `data` (optional): Additional context to log
+
+**Output format:** `[Rivue][LEVEL] message`
+
+---
+
+## Remote Communication
+
+The `Remote` API provides client-side wrappers for RemoteEvents with request/response patterns and built-in security validation.
+
+### `Remote.request(actionName: string, payload: any, timeout?: number): (data: any?, error: string?)`
+
+Sends a validated request to the server and waits for a response.
+
+```lua
+local data, err = Rivue.Remote.request("getData", { userId = 123 }, 10)
+
+if err then
+    warn("Request failed:", err)
+    -- Possible error codes:
+    -- "invalid_action_name" - action name empty or > 100 chars
+    -- "payload_not_serializable" - contains invalid types
+    -- "payload_too_large" - exceeds 20KB JSON size limit
+    -- "payload_unsafe_type" - contains functions, userdata, etc.
+    -- "timeout" - request exceeded timeout duration
+else
+    print("Received data:", data)
+end
+```
+
+**Security features:**
+
+- **Action name validation**: Must be 1-100 characters
+- **Payload type safety**: Only allows tables, strings, numbers, booleans, nil
+- **Size limits**: Maximum 20KB when JSON serialized
+- **Nesting depth limit**: Maximum 10 levels to prevent deep recursion
+- **Automatic serialization check**: Validates payload can be sent over network
+
+**Server-side handling:**
+
+```lua
+-- Server must respond using the Response RemoteEvent
+local folder = ReplicatedStorage:WaitForChild("RemoteEvents")
+local requestEvent = folder:WaitForChild("Request")
+local responseEvent = folder:WaitForChild("Response")
+
+requestEvent.OnServerEvent:Connect(function(player, req)
+    if req.action == "getData" then
+        local data = { name = "Alice", score = 100 }
+        responseEvent:FireClient(player, {
+            id = req.id,
+            ok = true,
+            data = data
+        })
+    end
+end)
+```
+
+---
+
+### `Remote.fire(actionName: string, payload: any)`
+
+Fires a one-way event to the server (no response expected).
+
+```lua
+Rivue.Remote.fire("playerJumped", { height = 50 })
+```
+
+---
+
+### `Remote.on(eventName: string, callback: function): RBXScriptConnection`
+
+Listens for server events.
+
+```lua
+local conn = Rivue.Remote.on("serverAnnouncement", function(message)
+    print("Server says:", message)
+end)
+
+-- Cleanup
+conn:Disconnect()
+```
+
+---
+
+## Advanced Features
+
+### Keyed Children
+
+Use `key` prop for efficient list rendering and reordering.
+
+```lua
+local items = ref({
+    { id = 1, text = "First" },
+    { id = 2, text = "Second" },
+    { id = 3, text = "Third" }
+})
+
+return function()
+    return h("Frame", {},
+        hFor(items.value, function(item)
+            return h("TextLabel", {
+                key = item.id, -- Critical for efficient updates
+                Text = item.text
+            })
+        end)
+    )
+end
+```
+
+**Without keys:** Rivue re-creates all elements on every change.  
+**With keys:** Rivue reuses existing elements, only moving/updating what changed.
+
+---
+
+### Transitions
+
+Add enter/leave animations to elements.
+
+```lua
+h("Frame", {
+    transition = {
+        info = TweenInfo.new(0.3, Enum.EasingStyle.Quad),
+        enterGoals = { BackgroundTransparency = 0 },
+        leaveGoals = { BackgroundTransparency = 1 }
+    }
+})
+```
+
+---
+
+### Object Pooling
+
+Enable object pooling for better performance with frequently created/destroyed elements.
+
+```lua
+local app = Rivue.createApp(rootVNode, { usePool = true })
+```
+
+**Benefits:**
+
+- Reduces Instance.new() calls
+- Reuses instances instead of destroying them
+- Significant performance improvement for dynamic UIs
+
+**Advanced Pool API:**
+
+Rivue exposes the pool module for advanced control:
+
+```lua
+-- Access pool module
+local Pool = Rivue.pool
+
+-- Configure pool behavior
+Pool.configure({
+    maxPoolSize = 50,        -- Max instances per class
+    maxTotalSize = 500,      -- Max total instances across all classes
+    enableMetrics = true,    -- Track usage statistics
+    enableDebug = false,     -- Enhanced debug logging
+    defaultTTL = 300,        -- Time-to-live in seconds (nil = infinite)
+    enableAutoWarmup = false -- Auto-warmup on first acquire
+})
+
+-- Manual pool operations
+local frame = Pool.acquire("Frame")
+-- ... use frame ...
+Pool.release(frame)
+
+-- Bulk operations
+local frames = Pool.acquireMultiple("Frame", 5)
+Pool.releaseMultiple(frames)
+
+-- Pre-populate pool (warmup)
+Pool.warmup("TextLabel", 20) -- Create 20 TextLabels in pool
+
+-- Get statistics
+local stats = Pool.getStatistics()
+print("Total instances:", stats.totalInstances)
+print("Hit rate:", stats.hitRate) -- Cache hit rate (0-1)
+print("Metrics:", stats.metrics.acquires, stats.metrics.hits, stats.metrics.misses)
+
+-- Health check and cleanup
+local isHealthy = Pool.validateHealth() -- Removes destroyed instances
+
+-- Snapshot and restore
+local snapshot = Pool.createSnapshot()
+-- ... do something ...
+Pool.restoreSnapshot(snapshot)
+
+-- Custom reset handlers
+Pool.setResetHandler("Frame", function(inst)
+    inst.BackgroundColor3 = Color3.new(1, 1, 1)
+    inst.BorderSizePixel = 0
+end)
+
+-- Event hooks
+Pool.setEventHook("onAcquire", function(inst, fromPool)
+    print("Acquired:", inst.ClassName, "from pool:", fromPool)
+end)
+
+Pool.setEventHook("onRelease", function(inst, pooled)
+    print("Released:", inst.ClassName, "pooled:", pooled)
+end)
+
+Pool.setEventHook("onEvict", function(inst, reason)
+    print("Evicted:", inst.ClassName, "reason:", reason)
+end)
+
+-- Clear pool (all or specific class)
+Pool.clear() -- Clear all
+Pool.clear("Frame") -- Clear only Frames
+```
+
+**Pool Statistics from App:**
+
+```lua
+local app = Rivue.createApp(rootVNode, { usePool = true })
+app:mount(playerGui)
+
+-- Get pool stats through app API
+local stats = app:getPoolStatistics()
+if stats then
+    print("Pool hit rate:", stats.hitRate)
+    print("Total instances:", stats.totalInstances)
+end
+```
+
+**Type Definitions:**
+
+```lua
+type PoolConfig = {
+    maxPoolSize: number?,
+    maxTotalSize: number?,
+    enableMetrics: boolean?,
+    enableDebug: boolean?,
+    defaultTTL: number?,
+    enableAutoWarmup: boolean?
+}
+
+type PoolMetrics = {
+    acquires: number,
+    releases: number,
+    creates: number,
+    hits: number,
+    misses: number,
+    destroyed: number,
+    evictions: number
+}
+
+type PoolStatistics = {
+    totalInstances: number,
+    poolsByClass: { [string]: number },
+    metrics: PoolMetrics,
+    hitRate: number
+}
+```
+
+---
+
+### Teleport (Portal)
+
+Renders content in a different location in the Roblox instance tree, useful for modals, tooltips, and overlays.
+
+```lua
+-- Basic usage: Teleport to a specific container
+h(Rivue.Teleport, {
+    to = playerGui:WaitForChild("ModalContainer")
+}, {
+    h("Frame", {
+        Size = UDim2.fromScale(0.5, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+    }, {
+        h("TextLabel", { Text = "I'm in a different container!" })
+    })
+})
+
+-- Dynamic target using function
+local modalContainer = ref(nil)
+
+h(Rivue.Teleport, {
+    to = function()
+        return modalContainer.value or playerGui
+    end
+}, {
+    h("TextLabel", { Text = "Dynamic teleport target" })
+})
+
+-- Conditional teleport with disabled prop
+local usePortal = ref(true)
+
+h(Rivue.Teleport, {
+    to = playerGui.Overlays,
+    disabled = not usePortal.value  -- When true, renders in normal location
+}, {
+    h("TextLabel", { Text = "Maybe teleported" })
+})
+```
+
+**Props:**
+
+- `to: Instance | () -> Instance` - Target container (can be dynamic function)
+- `disabled: boolean?` - When true, renders normally without teleporting
+
+**Use Cases:**
+
+- **Modals & Dialogs**: Render above all other content
+- **Tooltips**: Position tooltips in a dedicated overlay layer
+- **Notifications**: Toast notifications in a fixed container
+- **Context Menus**: Dropdowns that escape parent scroll containers
+- **Fullscreen Overlays**: Loading screens, confirmations
+
+#### Example: Modal System
+
+```lua
+local Modal = defineComponent({
+    setup = function(props, context)
+        local isOpen = ref(props.isOpen or false)
+        
+        return function()
+            if not isOpen.value then
+                return nil
+            end
+            
+            return h(Rivue.Teleport, {
+                to = playerGui:WaitForChild("Modals")
+            }, {
+                h("Frame", {
+                    Size = UDim2.fromScale(1, 1),
+                    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+                    BackgroundTransparency = 0.5,
+                    __directives = {
+                        { name = "fade-in", value = { duration = 0.2 } }
+                    }
+                }, {
+                    h("Frame", {
+                        Size = UDim2.fromScale(0.4, 0.3),
+                        AnchorPoint = Vector2.new(0.5, 0.5),
+                        Position = UDim2.fromScale(0.5, 0.5),
+                        BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+                    }, context.slots)
+                })
+            })
+        end
+    end
+})
+
+-- Usage
+h(Modal, { isOpen = showModal.value }, {
+    h("TextLabel", { Text = "Modal content" }),
+    h("TextButton", { 
+        Text = "Close",
+        onClick = function() showModal.value = false end
+    })
+})
+```
+
+**Performance Tip:** Teleport children maintain their reactivity and lifecycle. Use `v-show` instead of conditional rendering for frequently toggled teleported content.
+
+---
+
+### Suspense
+
+Handles asynchronous component rendering with loading and error states. Suspense waits for async children to resolve before showing content, displaying a fallback UI during loading.
+
+```lua
+-- Basic usage with async component
+local AsyncData = defineComponent({
+    setup = function()
+        local data = ref(nil)
+        
+        -- Simulate async data fetch
+        task.spawn(function()
+            task.wait(2)
+            data.value = "Loaded data!"
+        end)
+        
+        return function()
+            if not data.value then
+                -- Signal to Suspense we're still loading
+                return nil
+            end
+            return h("TextLabel", { Text = data.value })
+        end
+    end
+})
+
+h(Rivue.Suspense, {
+    fallback = h("TextLabel", { Text = "Loading..." }),
+    timeout = 5000  -- Show error after 5 seconds
+}, {
+    h(AsyncData)
+})
+```
+
+**Props:**
+
+- `fallback: VNode` - Loading UI to show while waiting
+- `timeout: number?` - Max wait time in ms (default: 5000). Shows error state if exceeded.
+
+**Use Cases:**
+
+- **Data Fetching**: Wait for API responses before rendering
+- **Lazy Loading**: Show loading state while components load
+- **Image Loading**: Wait for texture/image assets
+- **Multi-Step Loading**: Coordinate multiple async dependencies
+
+**Using with defineAsyncComponent:**
+
+```lua
+local HeavyComponent = Rivue.defineAsyncComponent(function()
+    -- Simulate loading a large module
+    task.wait(1)
+    return defineComponent({
+        setup = function()
+            return function()
+                return h("TextLabel", { Text = "Heavy component loaded!" })
+            end
+        end
+    })
+end, {
+    loadingComponent = h("TextLabel", { Text = "Loading component..." }),
+    errorComponent = h("TextLabel", { Text = "Failed to load" }),
+    delay = 200,  -- Delay before showing loading (avoid flash)
+    timeout = 3000
+})
+
+-- Use in Suspense
+h(Rivue.Suspense, {
+    fallback = h("TextLabel", { Text = "Preparing UI..." })
+}, {
+    h(HeavyComponent)
+})
+```
+
+**Error Handling:**
+
+```lua
+h(Rivue.Suspense, {
+    fallback = h("TextLabel", { Text = "Loading..." }),
+    timeout = 3000,
+    onError = function(err)
+        warn("Suspense timeout or error:", err)
+    end
+}, {
+    h(AsyncComponent)
+})
+```
+
+---
+
+### KeepAlive
+
+Caches component instances to preserve state when components are toggled or switched. Uses LRU (Least Recently Used) cache strategy.
+
+```lua
+local currentTab = ref("tab1")
+
+local Tab1 = defineComponent({
+    setup = function()
+        local count = ref(0)
+        return function()
+            return h("TextButton", {
+                Text = "Tab 1 - Count: " .. count.value,
+                onClick = function() count.value = count.value + 1 end
+            })
+        end
+    end
+})
+
+local Tab2 = defineComponent({
+    setup = function()
+        local text = ref("")
+        return function()
+            return h("TextBox", Rivue.vModelText(text))
+        end
+    end
+})
+
+-- Keep component state alive when switching tabs
+h(Rivue.KeepAlive, {
+    max = 10,  -- Cache up to 10 components
+    include = { "Tab1", "Tab2" }  -- Only cache these
+}, {
+    currentTab.value == "tab1" and h(Tab1) or h(Tab2)
+})
+```
+
+**Props:**
+
+- `include: string[]?` - Component names to cache (whitelist)
+- `exclude: string[]?` - Component names to never cache (blacklist)
+- `max: number?` - Maximum cached instances (default: 10)
+
+**Use Cases:**
+
+- **Tab Navigation**: Preserve form state when switching tabs
+- **Route Caching**: Keep route components alive for instant back navigation
+- **Performance**: Avoid re-creating expensive components
+- **User Experience**: Maintain scroll position, input state
+
+**Component Naming for KeepAlive:**
+
+```lua
+local MyComponent = defineComponent({
+    __name = "MyComponent",  -- Required for include/exclude
+    setup = function()
+        -- ...
+    end
+})
+```
+
+#### Example: Tab System with State Preservation
+
+```lua
+local TabManager = defineComponent({
+    setup = function()
+        local activeTab = ref("home")
+        
+        local Home = defineComponent({ __name = "Home", setup = ... })
+        local Profile = defineComponent({ __name = "Profile", setup = ... })
+        local Settings = defineComponent({ __name = "Settings", setup = ... })
+        
+        return function()
+            return h("Frame", {}, {
+                -- Tab buttons
+                h("Frame", {}, {
+                    h("TextButton", {
+                        Text = "Home",
+                        onClick = function() activeTab.value = "home" end
+                    }),
+                    h("TextButton", {
+                        Text = "Profile",
+                        onClick = function() activeTab.value = "profile" end
+                    }),
+                    h("TextButton", {
+                        Text = "Settings",
+                        onClick = function() activeTab.value = "settings" end
+                    })
+                }),
+                
+                -- Cached tab content
+                h(Rivue.KeepAlive, {
+                    max = 3,
+                    include = { "Home", "Profile", "Settings" }
+                }, {
+                    activeTab.value == "home" and h(Home)
+                    or activeTab.value == "profile" and h(Profile)
+                    or h(Settings)
+                })
+            })
+        end
+    end
+})
+```
+
+**Cache Eviction:**
+
+When `max` is exceeded, the least recently activated component is removed from cache:
+
+```lua
+h(Rivue.KeepAlive, { max = 2 }, {
+    -- Only the 2 most recently active components are cached
+    -- Older components are unmounted and state is lost
+})
+```
+
+---
+
+### defineAsyncComponent
+
+Creates a component that loads asynchronously with loading and error states.
+
+```lua
+local AsyncComponent = Rivue.defineAsyncComponent(function()
+    -- Async loader function
+    task.wait(2)  -- Simulate network delay
+    return MyHeavyComponent
+end, {
+    loadingComponent = h("TextLabel", { Text = "Loading..." }),
+    errorComponent = h("TextLabel", { Text = "Failed to load" }),
+    delay = 200,  -- Delay before showing loading (ms)
+    timeout = 5000  -- Timeout for loading (ms)
+})
+
+-- Use like a normal component
+h(AsyncComponent, { someProp = "value" })
+```
+
+**Parameters:**
+
+- `loader: () -> ComponentDefinition` - Function that returns a component
+- `options: table?` - Configuration object:
+  - `loadingComponent: VNode?` - Component to show while loading
+  - `errorComponent: VNode?` - Component to show on error/timeout
+  - `delay: number?` - Delay in ms before showing loading component (default: 200)
+  - `timeout: number?` - Timeout in ms (default: 5000)
+
+**Use Cases:**
+
+- **Code Splitting**: Load heavy components only when needed
+- **Lazy Routes**: Load route components on demand
+- **Conditional Features**: Load feature components based on user actions
+- **Network Resources**: Components that fetch remote data
+
+#### Example: Lazy-Loded Settings Panel
+
+```lua
+local SettingsPanel = Rivue.defineAsyncComponent(function()
+    -- Load heavy settings UI module
+    local SettingsModule = require(ReplicatedStorage.HeavyModules.Settings)
+    return SettingsModule.Component
+end, {
+    loadingComponent = h("Frame", {}, {
+        h("TextLabel", { Text = "Loading settings..." })
+    }),
+    errorComponent = h("Frame", {}, {
+        h("TextLabel", { Text = "Failed to load settings" }),
+        h("TextButton", { 
+            Text = "Retry",
+            onClick = function() 
+                -- Retry logic
+            end
+        })
+    }),
+    delay = 300,
+    timeout = 10000
+})
+
+-- Only loads when user opens settings
+local showSettings = ref(false)
+
+h("Frame", {}, {
+    h("TextButton", {
+        Text = "Open Settings",
+        onClick = function() showSettings.value = true end
+    }),
+    showSettings.value and h(SettingsPanel) or nil
+})
+```
+
+---
+
+### Composition API Helpers
+
+#### `useAttrs(): { [string]: any }`
+
+Returns non-declared props (fallthrough attributes). Must be called during component `setup()`.
+
+```lua
+local MyComponent = defineComponent({
+    props = {
+        title = { type = "string" }
+    },
+    setup = function(props, context)
+        local attrs = Rivue.useAttrs()
+        
+        -- attrs contains all props not declared in props schema
+        -- e.g., { class = "...", onClick = ..., customProp = ... }
+        
+        return function()
+            return h("TextButton", {
+                Text = props.title,
+                -- Spread attrs to child element
+                Name = attrs.Name,
+                onClick = attrs.onClick
+            })
+        end
+    end
+})
+
+-- Usage: onClick and Name are passed as attrs
+h(MyComponent, {
+    title = "Click Me",
+    onClick = function() print("clicked") end,
+    Name = "CustomButton"
+})
+```
+
+#### `useSlots(): { VNode }`
+
+Returns child content slots. Must be called during component `setup()`.
+
+```lua
+local Card = defineComponent({
+    setup = function()
+        local slots = Rivue.useSlots()
+        
+        return function()
+            return h("Frame", {}, {
+                h("TextLabel", { Text = "Card Header" }),
+                -- Render slot content
+                slots[1],  -- Default slot
+                slots.footer  -- Named slot
+            })
+        end
+    end
+})
+
+-- Usage
+h(Card, {}, {
+    h("TextLabel", { Text = "Card body content" }),  -- Default slot
+    footer = h("TextButton", { Text = "OK" })  -- Named slot
+})
+```
+
+#### `defineModel(options?: { name: string?, event: string? }): (props, context) -> ComputedRef`
+
+Creates a computed ref for two-way binding (v-model). Returns a factory function.
+
+```lua
+local CustomInput = defineComponent({
+    props = {
+        modelValue = { type = "string", default = "" }
+    },
+    setup = function(props, context)
+        -- Create v-model binding
+        local model = Rivue.defineModel()(props, context)
+        
+        return function()
+            return h("TextBox", {
+                Text = model.value,
+                onTextChanged = function(new)
+                    model.value = new  -- Emits "update:modelValue"
+                end
+            })
+        end
+    end
+})
+
+-- Usage: two-way binding
+local text = ref("")
+h(CustomInput, Rivue.vModelText(text))
+```
+
+**With Custom Model Name:**
+
+```lua
+local RangeSlider = defineComponent({
+    props = {
+        min = { type = "number", default = 0 },
+        max = { type = "number", default = 100 }
+    },
+    setup = function(props, context)
+        local minModel = Rivue.defineModel({ 
+            name = "min",
+            event = "update:min"
+        })(props, context)
+        
+        local maxModel = Rivue.defineModel({ 
+            name = "max",
+            event = "update:max"
+        })(props, context)
+        
+        return function()
+            return h("Frame", {}, {
+                h("TextBox", {
+                    Text = tostring(minModel.value),
+                    onTextChanged = function(new)
+                        minModel.value = tonumber(new) or 0
+                    end
+                }),
+                h("TextBox", {
+                    Text = tostring(maxModel.value),
+                    onTextChanged = function(new)
+                        maxModel.value = tonumber(new) or 100
+                    end
+                })
+            })
+        end
+    end
+})
+```
+
+#### `useTheme(): any?`
+
+Retrieves theme from ancestor component's `provide()`. Walks component tree upward.
+
+```lua
+-- Parent provides theme
+local App = defineComponent({
+    setup = function(props, context)
+        context.provide("theme", {
+            primaryColor = Color3.fromRGB(66, 135, 245),
+            textColor = Color3.fromRGB(255, 255, 255)
+        })
+        
+        return function()
+            return h(ChildComponent)
+        end
+    end
+})
+
+-- Child uses theme
+local ChildComponent = defineComponent({
+    setup = function()
+        local theme = Rivue.useTheme()
+        
+        return function()
+            return h("TextButton", {
+                BackgroundColor3 = theme.primaryColor,
+                TextColor3 = theme.textColor,
+                Text = "Themed Button"
+            })
+        end
+    end
+})
+```
+
+#### `useStyles(factory: (theme: any) -> table): ComputedRef<table>`
+
+Creates computed styles that react to theme changes.
+
+```lua
+local MyComponent = defineComponent({
+    setup = function()
+        local theme = Rivue.useTheme()
+        
+        local styles = Rivue.useStyles(function(t)
+            return {
+                button = {
+                    BackgroundColor3 = t.primaryColor,
+                    TextColor3 = t.textColor,
+                    Size = UDim2.fromScale(0.2, 0.1)
+                },
+                text = {
+                    TextColor3 = t.textColor,
+                    Font = t.font
+                }
+            }
+        end)
+        
+        return function()
+            return h("Frame", {}, {
+                h("TextButton", styles.value.button, {
+                    h("TextLabel", styles.value.text)
+                })
+            })
+        end
+    end
+})
+```
+
+---
+
+### Scheduler API
+
+Rivue exposes a job scheduler for advanced control over update timing.
+
+```lua
+local scheduler = Rivue.scheduler
+
+-- Queue a job with specific timing mode
+scheduler.queueJob(function()
+    print("Job executed")
+end, {
+    mode = "render" -- "micro", "render", or "heartbeat"
+})
+
+-- Auto-cleanup wrapper (tracks jobs in component context)
+Rivue.queueJob(function()
+    -- This job is automatically cancelled when component unmounts
+    updateState()
+end, { mode = "render" })
+```
+
+**Scheduler Modes:**
+
+- `"micro"`: Executes on next micro-task (immediate, same frame)
+- `"render"`: Executes on next RenderStepped (before rendering)
+- `"heartbeat"`: Executes on next Heartbeat (after physics)
+
+**Type Definition:**
+
+```lua
+type JobOptions = {
+    mode: "micro" | "render" | "heartbeat"?,
+    id: any? -- Optional deduplication ID
+}
+
+type JobHandle = {
+    cancel: () -> ()
+}
+
+function queueJob(fn: () -> (), opts: JobOptions?): JobHandle
+```
+
+**Use Cases:**
+
+- **Batch Updates**: Group multiple state changes into single render
+- **Deferred Work**: Delay non-critical work to next frame
+- **Update Timing**: Control when effects run relative to rendering
+- **Performance Optimization**: Spread expensive work across frames
+
+#### Example: Batched State Updates
+
+```lua
+local count = ref(0)
+local name = ref("Alice")
+local age = ref(25)
+
+-- Without scheduler: 3 separate renders
+count.value = 10
+name.value = "Bob"
+age.value = 30
+
+-- With scheduler: 1 batched render
+Rivue.queueJob(function()
+    count.value = 10
+    name.value = "Bob"
+    age.value = 30
+end, { mode = "render" })
+```
+
+#### Auto-Cleanup
+
+When `Rivue.queueJob()` is called during component setup, the job is automatically tracked and cancelled on component unmount:
+
+```lua
+setup = function()
+    -- This job is auto-cancelled on unmount
+    Rivue.queueJob(function()
+        -- Recurring work
+        Rivue.queueJob(doWork, { mode = "heartbeat" })
+    end)
+    
+    -- Manual cleanup not needed!
+end
+```
+
+---
+
+### Roblox Integration Utilities
+
+#### `attributeRef(instance: Instance, attributeName: string, defaultValue?: T, options?: { throttle: number? }): Ref<T>`
+
+Creates a reactive reference that syncs bidirectionally with an Instance attribute. Changes to the ref update the attribute, and attribute changes update the ref.
+
+```lua
+local character = workspace:WaitForChild("Character")
+
+-- Basic usage
+local health = Rivue.attributeRef(character, "Health", 100)
+
+watch(health, function(newHealth)
+    print("Health changed:", newHealth)
+end)
+
+health.value = 50 -- Updates attribute
+-- Attribute changes also update health.value
+
+-- With throttling for high-frequency attributes
+local position = Rivue.attributeRef(character, "Position", Vector3.new(0, 0, 0), {
+    throttle = 100 -- Throttle updates to max once per 100ms
+})
+
+-- Useful for rapidly changing attributes like position, velocity, etc.
+RunService.Heartbeat:Connect(function()
+    character:SetAttribute("Position", character.PrimaryPart.Position)
+    -- position.value updates at most every 100ms
+end)
+```
+
+**Type Definition:**
+
+```lua
+type AttributeRefOptions = {
+    throttle: number? -- Throttle delay in milliseconds
+}
+
+function attributeRef<T>(
+    instance: Instance,
+    attributeName: string,
+    defaultValue: T?,
+    options: AttributeRefOptions?
+): Ref<T>
+```
+
+**Features:**
+
+- **Bidirectional Sync**: Ref ↔ Attribute automatically synchronized
+- **Auto-Cleanup**: Connection is automatically disconnected on component unmount
+- **Circular Update Prevention**: Prevents infinite update loops
+- **Throttling**: Optional throttling for high-frequency attribute changes
+- **Type-Safe**: Preserves TypeScript-like type safety
+
+**Use Cases:**
+
+- **Character Stats**: Health, stamina, mana synced with attributes
+- **Configuration**: Sync UI controls with object attributes
+- **Real-time Data**: Position, velocity, or other frequently updated values
+- **Persistence**: Attributes that persist across server/client
+
+**Manual Cleanup (if not in component context):**
+
+```lua
+local ref = Rivue.attributeRef(instance, "Value", 0)
+
+-- Manually cleanup when done
+ref._cleanup()
+```
+
+#### `useTag(tagName: string, onAdded: (instance: Instance) -> (() -> ())?)`
+
+Registers callbacks for CollectionService tagged instances with automatic cleanup.
+
+```lua
+Rivue.useTag("Enemy", function(enemy)
+    print("Enemy spawned:", enemy.Name)
+    
+    -- Return cleanup function (optional)
+    return function()
+        print("Enemy despawned:", enemy.Name)
+    end
+end)
+```
+
+#### `onRenderStepped(callback: (deltaTime: number) -> ())`
+
+Registers a RunService.RenderStepped callback with auto-disconnect on unmount.
+
+```lua
+Rivue.onRenderStepped(function(dt)
+    -- Update camera or UI every frame (before rendering)
+end)
+```
+
+#### `onHeartbeat(callback: (deltaTime: number) -> ())`
+
+Registers a RunService.Heartbeat callback with auto-disconnect on unmount.
+
+```lua
+Rivue.onHeartbeat(function(dt)
+    -- Update physics or game logic every frame (after physics)
+end)
+```
+
+#### `onStepped(callback: (time: number, deltaTime: number) -> ())`
+
+Registers a RunService.Stepped callback with auto-disconnect on unmount.
+
+```lua
+Rivue.onStepped(function(time, dt)
+    -- Physics step callback
+end)
+```
+
+**Note:** All Roblox utilities must be called during component `setup()` for proper auto-cleanup.
+
+---
+
+### Error Boundaries & Suspense
+
+Handle component errors gracefully.
+
+```lua
+local ErrorBoundary = defineComponent({
+    setup = function(props, context)
+        return function()
+            return h("Frame", {
+                fallback = h("TextLabel", { Text = "Error occurred!" })
+            }, context.slots)
+        end
+    end
+})
+```
+
+---
+
+### Async Components
+
+```lua
+local AsyncComponent = defineComponent({
+    setup = function()
+        return function()
+            return {
+                __async = true,
+                promise = function()
+                    task.wait(2)
+                    return h("TextLabel", { Text = "Loaded!" })
+                end
+            }
+        end
+    end
+})
+
+-- With fallback
+h(AsyncComponent, {
+    fallback = h("TextLabel", { Text = "Loading..." })
+})
+```
+
+---
+
+## Performance Tips
+
+1. **Use `usePool: true`** in createApp for dynamic UIs
+2. **Add `key` props** to list items for efficient updates
+3. **Use `shallowReactive`** for large objects when deep tracking isn't needed
+4. **Use `markRaw`** for non-reactive data (Instances, large datasets)
+5. **Debounce/throttle** frequent updates (scroll, resize, input)
+6. **Use `computed`** instead of recalculating in render
+7. **Clean up in `onUnmounted`** (connections, effects, watchers)
+
+---
+
+## Type Definitions Summary
+
+```lua
+-- Reactivity
+type Ref<T> = { value: T, _is_ref: true }
+type ComputedRef<T> = { value: T, get: () -> T }
+type Effect = { run: () -> (), stop: () -> (), active: boolean }
+type WatchStopHandle = () -> ()
+
+-- VNode
+type VNode = {
+    type: string | table | function,
+    props: { [string]: any }?,
+    children: { VNode | string }?,
+    key: any?,
+    el: Instance?
+}
+
+-- Component
+type ComponentDefinition = {
+    setup: ((props: table, ctx: ComponentContext) -> (() -> VNode))?,
+    render: ((props: table) -> VNode)?,
+    props: PropSchema?,
+    __is_component: true,
+    __name: string?
+}
+
+type ComponentContext = {
+    emit: (eventName: string, ...any) -> (),
+    provide: (key: any, value: any) -> (),
+    inject: (key: any, default: any?) -> any,
+    slots: { VNode },
+    onUnmounted: (fn: () -> ()) -> ()
+}
+
+-- App
+type App = {
+    mount: (container: Instance) -> (),
+    unmount: () -> (),
+    rerender: (newRoot: VNode?) -> (),
+    swapRoot: (newRoot: VNode) -> (),
+    mountToPlayerGui: (player: Player) -> ()
+}
+```
+
+---
+
+## Examples
+
+See the `App.luau` file for a comprehensive example demonstrating:
+
+- Component definition
+- Reactive state management
+- Event handling
+- List rendering with keys
+- Form inputs
+- Lifecycle hooks
+
+---
+
+## License & Credits
+
+This Rivue is inspired by Vue.js 3's Composition API and adapted for Roblox/Luau.
