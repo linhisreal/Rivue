@@ -2550,3 +2550,1225 @@ props = {
 
 ---
 
+## renderer.luau
+
+Core rendering engine with virtual DOM diffing and patching, featuring optimized event handling and connection cleanup.
+
+### Performance Optimizations
+
+**Event/Signal Caching:**
+- Event names are cached per ClassName to reduce reflection overhead
+- Successful `connectEvent()` resolutions are stored in `eventSignalCache`
+- Cache structure: `{ [className]: { [eventPropName]: signalName? } }`
+- Avoids repeated `pcall` for signal lookups on same element types
+
+**Connection State Transfer (Critical Fix):**
+- During vnode patching, `_conns` and `_dirs` tables are transferred from old vnode to new vnode
+- **Why this matters:** Prevents event handler memory leaks during re-renders
+- **Before fix:** New vnodes created empty `_conns` tables, making disconnect logic unable to find old handlers
+- **After fix:** Old connections are found and properly disconnected before new handlers are bound
+- This prevents handlers from accumulating (single clicks firing multiple times)
+
+**Connection Cleanup:**
+- `clearVNodeConns()` safely checks `conn.Connected` before disconnecting
+- Explicitly nils all connection references to prevent memory leaks
+- Handles edge cases where connections may already be disconnected
+
+### Module Exports
+
+```lua
+return {
+    createApp: (rootVNode: VNode, opts: AppOptions?) -> App,
+    patch: (oldVNode: VNode?, newVNode: VNode?, container: Instance, poolOpt: PoolOptions?) -> (),
+    unmountVNode: (vnode: VNode?, poolOpt: PoolOptions?) -> ()
+}
+```
+
+### Type Definitions
+
+```lua
+type AppOptions = {
+    usePool: boolean?
+}
+
+type PoolOptions = {
+    usePool: boolean?
+}
+
+type App = {
+    mount: (self: App, container: Instance) -> any,
+    unmount: (self: App) -> (),
+    rerender: (self: App, newRoot: VNode?) -> any,
+    swapRoot: (self: App, newRoot: VNode) -> any,
+    mountToPlayerGui: (self: App, player: Player) -> ()
+}
+```
+
+### Function Signatures
+
+#### `createApp(rootVNode: VNode, options?: AppOptions): App`
+
+```lua
+function createApp(
+    rootVNode: VNode,
+    opts: { usePool: boolean? }?
+): App
+```
+
+Creates an application instance.
+
+**Options:**
+- `usePool`: Enable Instance pooling for better performance
+
+**Returns:** App instance with mount/unmount methods
+
+---
+
+#### `patch(oldVNode?, newVNode?, container, poolOpt?)`
+
+```lua
+function patch(
+    oldVNode: VNode?,
+    newVNode: VNode?,
+    container: Instance,
+    poolOpt: { usePool: boolean? }?
+): ()
+```
+
+Core patching algorithm. Diffs old and new VNodes and updates the DOM.
+
+**Cases:**
+1. `newVNode == nil`: Unmount oldVNode
+2. `oldVNode == nil`: Mount newVNode
+3. Different types: Unmount old, mount new
+4. Same type: Update props and patch children
+
+**Element Patching (same type):**
+When patching elements of the same type, the renderer:
+1. Transfers `el` reference from old to new vnode
+2. **Transfers `_conns` and `_dirs` from old to new vnode** (prevents memory leaks)
+3. Patches props via `patchProps()`
+4. Patches children via `patchKeyedChildren()`
+
+**Why connection state transfer is critical:**
+```lua
+-- During element update:
+newVNode.el = oldVNode.el
+newVNode._conns = oldVNode._conns or {}  -- ✅ Transfer connections
+newVNode._dirs = oldVNode._dirs or {}     -- ✅ Transfer directives
+```
+
+Without this transfer:
+- `setProp` would create a new empty `_conns` table
+- Disconnect logic couldn't find old handlers (they're in the old vnode's `_conns`)
+- Old handlers accumulate, causing single clicks to fire multiple handlers
+
+With this transfer:
+- Old handlers are found in the transferred `_conns` table
+- `setProp` properly disconnects them before binding new ones
+- No handler accumulation, proper 1:1 click-to-handler ratio
+
+**Special handling:**
+- Components: Call setup, render, lifecycle hooks
+- Functional components: Call function with props
+- Teleport: Render children in different container
+- Async components: Handle promise-based rendering
+- TextBox: Preserve focus and cursor position
+
+---
+
+#### `unmountVNode(vnode?, poolOpt?)`
+
+```lua
+function unmountVNode(
+    vnode: VNode?,
+    poolOpt: { usePool: boolean? }?
+): ()
+```
+
+Unmounts a VNode and cleans up:
+- Disconnects event connections
+- Runs unmounted directive hooks
+- Destroys or pools Instance
+- Recursively unmounts children
+
+---
+
+### Event Handling
+
+#### Event Aliases
+
+```lua
+local eventAlias = {
+    onClick = { "Activated", "MouseButton1Click" },
+    onActivated = { "Activated" },
+    onMouseButton1Click = { "MouseButton1Click" },
+    onTouched = { "Touched" }
+}
+```
+
+#### `connectEvent(inst: Instance, propName: string, handler: function): RBXScriptConnection?`
+
+Connects an event handler to an Instance.
+
+**Patterns:**
+- Checks aliases first
+- Strips `on` prefix and tries variations
+- Tries GetPropertyChangedSignal for property changes
+- Special handling for `onTextChanged`
+
+---
+
+### Prop Setting
+
+#### `setProp(inst: Instance, key: string, value: any, vnode: VNode)`
+
+Sets a property on an Instance:
+
+1. Handles `__directives` specially
+2. Event handlers (`on*`): Creates/replaces connections
+3. Direct property assignment if property exists
+4. Case variations (e.g., `text` → `Text`)
+5. Warns about unknown properties in Studio
+
+**Special cases:**
+- `onTextChanged`: Uses GetPropertyChangedSignal("Text")
+- Connection cleanup: Disconnects old connections before creating new ones
+
+---
+
+### Children Patching
+
+#### `patchKeyedChildren(oldChildren, newChildren, parent, poolOpt)`
+
+Efficiently patches children using keys:
+
+1. Build map of old children by key
+2. For each new child with key:
+   - Reuse old child if key matches
+   - Search DOM for matching key
+   - Create new child if not found
+3. Update LayoutOrder if UIListLayout/UIGridLayout present
+4. Unmount remaining old children
+
+**Without keys:** Simple index-based patching  
+**With keys:** Optimal reordering and minimal DOM changes
+
+---
+
+### Transitions
+
+#### `runTransition(inst: Instance, transition, phase: "enter" | "leave")`
+
+Runs a TweenService animation:
+
+```lua
+type Transition = {
+    info: TweenInfo | tweenInfo: TweenInfo,
+    enterGoals: { [string]: any } | goals: { [string]: any },
+    leaveGoals: { [string]: any }?
+}
+```
+
+**Example:**
+```lua
+h("Frame", {
+    transition = {
+        info = TweenInfo.new(0.5, Enum.EasingStyle.Quad),
+        enterGoals = { BackgroundTransparency = 0 },
+        leaveGoals = { BackgroundTransparency = 1 }
+    }
+})
+```
+
+---
+
+### TextBox Preservation
+
+#### `withPreservedTextState(el: Instance, fn: () -> any): any`
+
+Preserves TextBox state during updates:
+- Saves Text, SelectionStart, focus state
+- Runs update function
+- Restores state afterward
+
+Prevents cursor jumping and text loss during reactive updates.
+
+---
+
+## directives.luau
+
+Directive system for custom element behaviors.
+
+### Module Exports
+
+```lua
+return {
+    register: (name: string, hooks: DirectiveHooks) -> (),
+    get: (name: string) -> DirectiveHooks?,
+    vModelText: (r: Ref<string>) -> { Text: string, onTextChanged: function },
+    vModelProp: (r: Ref<any>, propName: string, eventName: string?) -> table
+}
+```
+
+### Type Definitions
+
+```lua
+type DirectiveHooks = {
+    mounted: ((el: Instance, value: any) -> any)?,
+    updated: ((el: Instance, value: any, cleanup: any) -> any)?,
+    unmounted: ((el: Instance, cleanup: any) -> ())?
+}
+```
+
+### Function Signatures
+
+#### `register(name: string, hooks: DirectiveHooks)`
+
+```lua
+function directives.register(name: string, hooks: DirectiveHooks): ()
+```
+
+Registers a custom directive.
+
+**Hooks:**
+- `mounted(element, value)`: Called when element is mounted. Return cleanup data.
+- `updated(element, value, cleanup)`: Called when directive value changes.
+- `unmounted(element, cleanup)`: Called before element unmounts.
+
+**Example:**
+```lua
+directives.register("rainbow", {
+    mounted = function(el, speed)
+        local hue = 0
+        local conn = RunService.Heartbeat:Connect(function(dt)
+            hue = (hue + dt * (speed or 1)) % 1
+            el.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
+        end)
+        return conn -- Return for cleanup
+    end,
+    
+    unmounted = function(el, conn)
+        if conn then
+            conn:Disconnect()
+        end
+    end
+})
+
+-- Usage
+h("Frame", {
+    __directives = {
+        { name = "rainbow", value = 0.5 }
+    }
+})
+```
+
+---
+
+#### `get(name: string): DirectiveHooks?`
+
+```lua
+function directives.get(name: string): DirectiveHooks?
+```
+
+Gets a registered directive's hooks.
+
+---
+
+### Built-in Directives
+
+#### `focus`
+
+Auto-focuses an element when mounted.
+
+```lua
+h("TextBox", {
+    __directives = {
+        { name = "focus", value = true }
+    }
+})
+```
+
+---
+
+#### `click-outside`
+
+Calls a function when clicking outside the element.
+
+```lua
+h("Frame", {
+    __directives = {
+        {
+            name = "click-outside",
+            value = function()
+                print("Clicked outside!")
+            end
+        }
+    }
+})
+```
+
+**Implementation:** Uses UserInputService.InputBegan and mouse target tracking.
+
+---
+
+#### `show`
+
+Toggles element visibility without unmounting (like Vue's v-show).
+
+```lua
+local visible = ref(true)
+
+h("Frame", {
+    __directives = {
+        { name = "show", value = visible.value }
+    }
+})
+```
+
+**Benefits:**
+- Preserves component state (not destroyed/recreated)
+- Faster toggling than conditional rendering
+- Good for frequently toggled elements
+
+---
+
+#### `drag`
+
+Makes a GuiObject draggable via mouse or touch.
+
+```lua
+h("Frame", {
+    __directives = {
+        { name = "drag", value = true }
+    }
+})
+```
+
+**Features:**
+- Mouse and touch support
+- Preserves relative position during drag
+- No boundary constraints (can be added via options in future)
+
+---
+
+#### `fade-in`
+
+Recursively animates all GUI elements from transparent to visible.
+
+```lua
+h("Frame", {
+    __directives = {
+        { 
+            name = "fade-in", 
+            value = { 
+                duration = 1.0,      -- Animation duration in seconds
+                delay = 0.5,         -- Delay before animation starts
+                waitForLoad = true,  -- Wait for game:IsLoaded()
+                renderWait = 0.5     -- Wait time for children to render
+            } 
+        }
+    }
+})
+```
+
+**Options:**
+- `duration` (number, default: 0.5): Tween duration in seconds
+- `delay` (number, default: 0): Delay before animation starts
+- `waitForLoad` (boolean, default: false): Wait for game to load before starting
+- `renderWait` (number, default: 0.5): Wait time for reactive components to mount
+
+**Supported Properties:**
+- `BackgroundTransparency` (all GuiObjects)
+- `TextTransparency` (TextLabel, TextButton, TextBox)
+- `ImageTransparency` (ImageLabel, ImageButton)
+- `GroupTransparency` (CanvasGroup - for better performance)
+- `Transparency` (UIStroke - modern UI elements)
+
+**Features:**
+- Recursive: Animates all descendants automatically
+- Memory efficient: Tweens are destroyed after completion
+- Modern UI support: Handles UIStroke, CanvasGroup
+- Configurable timing: Adjust for different component complexities
+
+**Performance Tips:**
+- Wrap content in CanvasGroup for single-property animation (faster)
+- Increase `renderWait` for complex component trees
+- Use shorter `duration` for snappier feel
+
+**Example with CanvasGroup:**
+```lua
+h("CanvasGroup", {
+    __directives = {
+        { name = "fade-in", value = { duration = 0.8 } }
+    }
+}, {
+    -- All children will benefit from single GroupTransparency tween
+    h("Frame", ...),
+    h("TextLabel", ...),
+})
+```
+
+---
+
+### v-model Helpers
+
+#### `vModelText(ref: Ref<string>): { Text: string, onTextChanged: function }`
+
+```lua
+function directives.vModelText(r: Ref<string>): {
+    Text: string,
+    onTextChanged: (new: string) -> ()
+}
+```
+
+Two-way binding for text inputs.
+
+**Example:**
+```lua
+local text = ref("Hello")
+h("TextBox", vModelText(text))
+
+-- Equivalent to:
+h("TextBox", {
+    Text = text.value,
+    onTextChanged = function(new)
+        text.value = new
+    end
+})
+```
+
+---
+
+#### `vModelProp(ref: Ref<any>, propName: string, eventName?: string): table`
+
+```lua
+function directives.vModelProp(
+    r: Ref<any>,
+    propName: string,
+    eventName: string?
+): table
+```
+
+Generic two-way binding.
+
+**Example:**
+```lua
+local volume = ref(0.5)
+h("CustomSlider", vModelProp(volume, "Volume", "onVolumeChanged"))
+
+-- Equivalent to:
+h("CustomSlider", {
+    Volume = volume.value,
+    onVolumeChanged = function(new)
+        volume.value = new
+    end
+})
+```
+
+**Event name default:** `"on" .. capitalize(propName)`
+
+---
+
+## scheduler.luau
+
+Job scheduling system for deferred execution.
+
+### Module Exports
+
+```lua
+return {
+    queueJob: (fn: () -> (), opts: QueueOptions?) -> JobHandle
+}
+```
+
+### Type Definitions
+
+```lua
+type QueueOptions = {
+    mode: "micro" | "render" | "heartbeat"?
+}
+
+type JobHandle = {
+    cancel: () -> ()
+}
+```
+
+### Function Signatures
+
+#### `queueJob(fn: () -> (), options?): JobHandle`
+
+```lua
+function scheduler.queueJob(
+    fn: () -> (),
+    opts: { mode: "micro" | "render" | "heartbeat"? }?
+): { cancel: () -> () }
+```
+
+Queues a job for execution.
+
+**Modes:**
+- `"micro"` (default): Deferred execution via task.defer with deduplication
+- `"render"`: Next RenderStepped frame
+- `"heartbeat"`: Next Heartbeat frame
+
+**Returns:** Handle with `cancel()` method
+
+**Example:**
+```lua
+local job = scheduler.queueJob(function()
+    print("Executed!")
+end, { mode = "render" })
+
+-- Cancel if needed
+job.cancel()
+```
+
+**Micro-queue behavior:**
+- Deduplicates: Same function queued multiple times runs once
+- Batches: All micro jobs flush together
+- Non-blocking: Uses task.defer
+
+---
+
+### Internal Implementation
+
+```lua
+local microQueue = {} -- Pending jobs
+local microQueued = {} -- Deduplication map
+
+function flushMicro()
+    -- Runs all queued jobs in batch
+end
+```
+
+Jobs are automatically flushed via `task.defer(flushMicro)`.
+
+---
+
+## pool.luau
+
+Instance pooling system for performance optimization.
+
+### Module Exports
+
+```lua
+return {
+    acquire: (className: string) -> Instance,
+    release: (inst: Instance) -> (),
+    clear: () -> (),
+    store: { [string]: { Instance } } -- Internal pool storage
+}
+```
+
+### Function Signatures
+
+#### `acquire(className: string): Instance`
+
+```lua
+function Pool.acquire(className: string): Instance
+```
+
+Gets an Instance from the pool or creates a new one.
+
+**Example:**
+```lua
+local frame = Pool.acquire("Frame")
+-- Use frame...
+```
+
+**Fallback:** If Instance.new fails, returns a Frame.
+
+---
+
+#### `release(inst: Instance)`
+
+```lua
+function Pool.release(inst: Instance): ()
+```
+
+Returns an Instance to the pool after resetting it.
+
+**Reset operations:**
+- Sets `Parent = nil`
+- Clears `Text` for text elements
+- Clears `Image` for image elements
+- Resets `LayoutOrder` to 0
+- Renames to `"Pooled" .. className`
+- Removes `__vkey` and `__v_is_textbox` attributes
+
+**Example:**
+```lua
+Pool.release(frame)
+```
+
+---
+
+#### `clear()`
+
+```lua
+function Pool.clear(): ()
+```
+
+Destroys all pooled Instances and empties the pool.
+
+**Example:**
+```lua
+Pool.clear() -- Destroys all pooled objects
+```
+
+---
+
+### Usage with Rivue
+
+When `usePool: true` is enabled in createApp:
+- `patch` calls `Pool.acquire` instead of `Instance.new`
+- `unmountVNode` calls `Pool.release` instead of `:Destroy()`
+- ScreenGuis are never pooled (always destroyed)
+
+---
+
+## utils.luau
+
+Utility functions for common tasks.
+
+### Module Exports
+
+```lua
+return {
+    debounce: (fn: function, ms: number) -> function,
+    throttle: (fn: function, ms: number) -> function,
+    nextTick: (fn: () -> ()) -> (),
+    nextFrame: (fn: () -> ()) -> (),
+    useRaf: (fn: (dt: number) -> ()) -> { stop: () -> () },
+    filterForClient: (player: Player, str: string) -> string,
+    profiler: {
+        active: boolean,
+        records: { [string]: number },
+        start: (name: string) -> (),
+        stop: (name: string) -> number?
+    }
+}
+```
+
+### Function Signatures
+
+#### `debounce(fn: function, ms: number): function`
+
+```lua
+function utils.debounce(fn: (...any) -> (), ms: number): (...any) -> { cancel: () -> () }
+```
+
+Creates a debounced function that delays execution until `ms` milliseconds of inactivity.
+
+**Returns:** Debounced function that returns `{ cancel: () -> () }`
+
+**Example:**
+```lua
+local debouncedSave = utils.debounce(function(data)
+    print("Saving:", data)
+end, 500)
+
+debouncedSave("data1")
+debouncedSave("data2") -- Cancels previous
+debouncedSave("data3") -- Only this executes (after 500ms)
+```
+
+---
+
+#### `throttle(fn: function, ms: number): function`
+
+```lua
+function utils.throttle(fn: (...any) -> (), ms: number): (...any) -> ()
+```
+
+Creates a throttled function that executes at most once per `ms` milliseconds.
+
+**Example:**
+```lua
+local throttledUpdate = utils.throttle(function()
+    print("Update")
+end, 1000)
+
+for i = 1, 100 do
+    throttledUpdate() -- Executes ~once per second
+end
+```
+
+---
+
+#### `nextTick(fn: () -> ())`
+
+```lua
+function utils.nextTick(fn: () -> ()): ()
+```
+
+Defers function to next micro-task via `task.defer`.
+
+---
+
+#### `nextFrame(fn: () -> ())`
+
+```lua
+function utils.nextFrame(fn: () -> ()): ()
+```
+
+Defers function to next Heartbeat frame.
+
+---
+
+#### `useRaf(fn: (deltaTime: number) -> ()): { stop: () -> () }`
+
+```lua
+function utils.useRaf(fn: (dt: number) -> ()): { stop: () -> () }
+```
+
+Runs a function every RenderStepped frame.
+
+**Example:**
+```lua
+local raf = utils.useRaf(function(dt)
+    rotation = rotation + dt * 45
+    part.Rotation = Vector3.new(0, rotation, 0)
+end)
+
+-- Stop
+raf.stop()
+```
+
+---
+
+#### `filterForClient(player: Player, text: string): string`
+
+```lua
+function utils.filterForClient(player: Player, str: string): string
+```
+
+Filters text using TextService for chat/display.
+
+**Returns:** Filtered text, or original on error
+
+---
+
+#### Profiler
+
+Simple performance profiler.
+
+```lua
+utils.profiler.start("operation")
+-- ... do work ...
+local elapsed = utils.profiler.stop("operation")
+print("Took", elapsed, "seconds")
+```
+
+**Methods:**
+- `start(name: string)`: Start timing
+- `stop(name: string): number?`: Stop and return elapsed time
+
+---
+
+#### `iterArray<T>(array: { T }): () -> (number?, T?)`
+
+```lua
+function utils.iterArray<T>(array: { T }): () -> (number?, T?)
+```
+
+Iterator for reactive arrays with `ipairs`-like syntax.
+
+**Benefits:**
+- Works with both reactive and non-reactive arrays
+- Properly triggers `__len` and `__index` metamethods
+- Familiar syntax for developers expecting `ipairs()` behavior
+- Full reactivity tracking maintained
+
+**Example:**
+```lua
+local items = reactive({ "apple", "banana", "cherry" })
+
+-- Use with Rivue.utils.iterArray or directly if imported
+for i, item in utils.iterArray(items) do
+    print(i, item)  -- 1 apple, 2 banana, 3 cherry
+end
+
+-- Also works with non-reactive arrays
+for i, item in utils.iterArray({ "a", "b", "c" }) do
+    print(i, item)
+end
+```
+
+**Note:** While `for i = 1, #array` is more concise, `iterArray()` provides `ipairs`-like ergonomics for developers who prefer that style.
+
+---
+
+## remote.luau
+
+Client-side remote communication wrapper.
+
+### Module Exports
+
+```lua
+return {
+    request: (actionName: string, payload: any, timeout: number?) -> (any?, string?),
+    fire: (actionName: string, payload: any) -> (),
+    on: (name: string, fn: function) -> RBXScriptConnection
+}
+```
+
+### Function Signatures
+
+#### `request(actionName: string, payload: any, timeout?: number): (data?, error?)`
+
+```lua
+function Remote.request(
+    actionName: string,
+    payload: any,
+    timeout: number?
+): (any?, string?)
+```
+
+Sends a validated request to server and waits for response.
+
+**Parameters:**
+- `actionName`: Action identifier (validated: 1-100 chars)
+- `payload`: Data to send (validated for safety and size)
+- `timeout`: Timeout in seconds (default: 10)
+
+**Returns:** `(data, error)` tuple
+- Success: `(data, nil)`
+- Failure: `(nil, errorCode)`
+
+**Error codes:**
+- `"invalid_action_name"`: Action name empty or exceeds 100 characters
+- `"payload_not_serializable"`: Payload cannot be JSON encoded
+- `"payload_too_large"`: Payload exceeds 20KB when serialized
+- `"payload_unsafe_type"`: Payload contains functions, userdata, or other unsafe types
+- `"timeout"`: Request exceeded timeout duration
+
+**Validation details:**
+- **Action name**: Must be a non-empty string ≤100 characters
+- **Payload size**: Max 20,000 bytes (20KB) when JSON serialized
+- **Payload types**: Only allows `string`, `number`, `boolean`, `nil`, and `table`
+- **Nesting depth**: Max 10 levels to prevent deep recursion attacks
+- **Safety check**: Uses `HttpService:JSONEncode()` to verify serializability
+
+**Example:**
+```lua
+local data, err = Remote.request("getPlayerData", { userId = 123 }, 5)
+
+if err == "payload_too_large" then
+    warn("Request payload exceeds size limit")
+elseif err == "timeout" then
+    warn("Server did not respond in time")
+elseif err then
+    warn("Request failed:", err)
+else
+    print("Got data:", data)
+end
+```
+
+**Server implementation:**
+```lua
+local requestEvent = ReplicatedStorage.RemoteEvents.Request
+local responseEvent = ReplicatedStorage.RemoteEvents.Response
+
+requestEvent.OnServerEvent:Connect(function(player, req)
+    if req.action == "getPlayerData" then
+        local data = { name = "Player", score = 100 }
+        responseEvent:FireClient(player, {
+            id = req.id,
+            ok = true,
+            data = data
+        })
+    end
+end)
+```
+
+---
+
+#### `fire(actionName: string, payload: any)`
+
+```lua
+function Remote.fire(actionName: string, payload: any): ()
+```
+
+Fires a one-way event to server (no response).
+
+**Example:**
+```lua
+Remote.fire("logAction", { action = "jump", timestamp = os.time() })
+```
+
+---
+
+#### `on(eventName: string, callback: function): RBXScriptConnection`
+
+```lua
+function Remote.on(
+    name: string,
+    fn: (...any) -> ()
+): RBXScriptConnection
+```
+
+Listens for events from server.
+
+**Example:**
+```lua
+local conn = Remote.on("serverNotification", function(message)
+    print("Server says:", message)
+end)
+
+-- Cleanup
+conn:Disconnect()
+```
+
+---
+
+### Internal Structure
+
+Creates/finds RemoteEvents in `ReplicatedStorage.RemoteEvents`:
+- `Request`: Client → Server requests
+- `Response`: Server → Client responses
+- Custom named events for `Remote.on()`
+
+Request/response uses GUID-based matching for async request correlation.
+
+---
+
+## main.luau
+
+Main entry point that assembles the public API.
+
+### Module Structure
+
+```lua
+-- Import all runtime modules
+local reactivity = require(runtime:WaitForChild("reactivity"))
+local hModule = require(runtime:WaitForChild("h"))
+local renderer = require(runtime:WaitForChild("renderer"))
+local componentAPI = require(runtime:WaitForChild("component"))
+local utils = require(runtime:WaitForChild("utils"))
+local directives = require(runtime:WaitForChild("directives"))
+local remote = require(runtime:WaitForChild("remote"))
+
+-- Assemble public API
+local Rivue = {}
+
+-- Detect dev mode
+Rivue.dev = RunService:IsStudio()
+
+-- Export all APIs...
+
+return Rivue
+```
+
+### Complete API Export
+
+```lua
+return {
+    dev: boolean,
+    
+    -- Reactivity
+    ref: <T>(initial: T) -> Ref<T>,
+    reactive: (target: table) -> table,
+    shallowReactive: (target: table) -> table,
+    computed: <T>(getter: () -> T) -> ComputedRef<T>,
+    watch: (source, cb, opts?) -> () -> (),
+    effect: (fn, opts?) -> Effect,
+    toRef: (obj: table, key: string) -> Ref<any>,
+    toRefs: (obj: table) -> { [string]: Ref<any> },
+    markRaw: (obj: table) -> table,
+    toRaw: (obj: table) -> table,
+    unref: <T>(value: T | Ref<T>) -> T,
+    isRef: (value: any) -> boolean,
+    
+    -- Rendering
+    h: (type, props?, children?) -> VNode,
+    hIf: (cond: boolean, vnode?) -> VNode?,
+    hFor: <T>(list: { T }, mapper: (T, number) -> VNode?) -> { VNode },
+    
+    -- Components
+    defineComponent: (opts: ComponentOptions) -> ComponentDefinition,
+    onMounted: (fn: () -> ()) -> (),
+    onUpdated: (fn: () -> ()) -> (),
+    onUnmounted: (fn: () -> ()) -> (),
+    
+    -- App
+    createApp: (vnode: VNode, opts?) -> App,
+    mount: (componentOrVNode, parent, opts?) -> App,
+    
+    -- Directives
+    vModelText: (ref: Ref<string>) -> table,
+    vModelProp: (ref: Ref<any>, propName: string, eventName?: string) -> table,
+    
+    -- Utilities
+    utils: Utils,
+    directives: Directives,
+    Remote: Remote
+}
+```
+
+---
+
+## Rivue.luau
+
+Entry point that locates and requires the runtime.
+
+### Logic Flow
+
+```lua
+local runtimeFolder = script:FindFirstChild("runtime")
+
+if runtimeFolder then
+    -- Runtime is a child of this script
+    return require(runtimeFolder:WaitForChild("main"))
+else
+    -- Fallback: Look in ReplicatedStorage
+    local ReplicatedStorage = game:GetService("ReplicatedStorage")
+    local runtimeModule = ReplicatedStorage:FindFirstChild("Rivue")
+    
+    if runtimeModule and runtimeModule:FindFirstChild("main") then
+        return require(runtimeModule:WaitForChild("main"))
+    end
+    
+    error("Rivue runtime not found. Place 'runtime' folder as child of this ModuleScript or place runtime in ReplicatedStorage.")
+end
+```
+
+**Expected structure:**
+```
+Rivue (ModuleScript)
+└── runtime (Folder)
+    ├── main (ModuleScript)
+    ├── reactivity (ModuleScript)
+    ├── h (ModuleScript)
+    └── ... other runtime modules
+```
+
+---
+
+## Type Reference Summary
+
+```lua
+-- Core types
+type Ref<T> = { value: T, _is_ref: true }
+type ComputedRef<T> = { value: T, get: () -> T }
+type Effect = { run: () -> (), stop: () -> (), active: boolean }
+
+type VNode = {
+    type: string | table | function,
+    props: { [string]: any }?,
+    children: { VNode | string }?,
+    key: any?,
+    el: Instance?
+}
+
+type ComponentDefinition = {
+    __is_component: true,
+    setup: ((props, ctx) -> (() -> VNode))?,
+    render: ((props) -> VNode)?,
+    props: PropSchema?,
+    __name: string?
+}
+
+type App = {
+    mount: (container: Instance) -> any,
+    unmount: () -> (),
+    rerender: (newRoot?: VNode) -> any,
+    swapRoot: (newRoot: VNode) -> any,
+    mountToPlayerGui: (player: Player) -> ()
+}
+
+type DirectiveHooks = {
+    mounted: ((el: Instance, value: any) -> any)?,
+    updated: ((el: Instance, value: any, cleanup: any) -> any)?,
+    unmounted: ((el: Instance, cleanup: any) -> ())?
+}
+```
+
+---
+
+## Performance Considerations
+
+### Reactivity System
+- Uses weak-key maps to prevent memory leaks
+- Dependency tracking is automatic and optimized
+- Effects are batched via scheduler
+
+### Renderer
+- Virtual DOM diffing minimizes DOM operations
+- Keyed children enable efficient list updates
+- Object pooling reduces GC pressure
+- TextBox state preservation prevents focus loss
+
+### Scheduler
+- Micro-tasks are deduplicated
+- Batched execution reduces overhead
+- Multiple scheduling modes for different use cases
+
+### Pool
+- Reuses Instances instead of creating/destroying
+- Automatic cleanup of pooled objects
+- Significant performance gain for dynamic UIs
+
+---
+
+## Best Practices
+
+1. **Always use keys for lists** to enable efficient updates
+2. **Enable pooling** for dynamic UIs with `usePool: true`
+3. **Clean up effects** in onUnmounted hooks
+4. **Use shallow reactive** for large objects when deep tracking isn't needed
+5. **Mark raw** third-party objects that shouldn't be reactive
+6. **Debounce/throttle** frequent updates (input, scroll, resize)
+7. **Use computed** for derived state instead of recalculating in render
+8. **Profile with utils.profiler** to identify bottlenecks
+
+---
+
+## Migration Guide
+
+### From raw Roblox UI code
+
+**Before:**
+```lua
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(200, 200)
+frame.Parent = screenGui
+
+local button = Instance.new("TextButton")
+button.Text = "Click"
+button.Parent = frame
+
+button.Activated:Connect(function()
+    frame.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+end)
+```
+
+**After:**
+```lua
+local showRed = ref(false)
+
+local App = defineComponent({
+    setup = function()
+        return function()
+            return h("Frame", {
+                Size = UDim2.fromOffset(200, 200),
+                BackgroundColor3 = showRed.value and Color3.fromRGB(255, 0, 0) or Color3.fromRGB(255, 255, 255)
+            }, {
+                h("TextButton", {
+                    Text = "Click",
+                    onClick = function()
+                        showRed.value = true
+                    end
+                })
+            })
+        end
+    end
+})
+
+Rivue.mount(h(App), screenGui)
+```
+
+---
+
+This completes the runtime reference documentation for the Rivue!
