@@ -2369,3 +2369,1279 @@ Rivue.mount(h(App), playerGui, { usePool = true })
 
 ---
 
+## Lifecycle Hooks
+
+Lifecycle hooks must be called within a component's `setup` function.
+
+### `onBeforeMount(callback: () -> ())`
+
+Runs right before the component is mounted to the DOM. Called after setup() and before the first render.
+
+```lua
+setup = function()
+    onBeforeMount(function()
+        print("Component is about to mount!")
+        -- Good for: Prepare data, validate props, setup external connections
+    end)
+end
+```
+
+**Use Cases:**
+
+- Last-minute data preparation before render
+- Prop validation and transformation
+- Setting up external resources
+
+---
+
+### `onMounted(callback: () -> ())`
+
+Runs after the component is mounted to the DOM.
+
+```lua
+setup = function()
+    onMounted(function()
+        print("Component mounted!")
+        -- Initialize connections, fetch data, etc.
+    end)
+end
+```
+
+---
+
+### `onBeforeUpdate(callback: () -> ())`
+
+Runs right before the component re-renders due to reactive data changes.
+
+```lua
+setup = function()
+    local count = ref(0)
+    
+    onBeforeUpdate(function()
+        print("Component is about to update! Count:", count.value)
+        -- Good for: Save current state, cancel pending operations
+    end)
+    
+    return function()
+        return h("TextLabel", {
+            Text = tostring(count.value),
+            onClick = function()
+                count.value = count.value + 1
+            end
+        })
+    end
+end
+```
+
+**Use Cases:**
+
+- Saving scroll position before re-render
+- Canceling in-progress network requests
+- Capturing pre-update DOM state
+
+---
+
+### `onUpdated(callback: () -> ())`
+
+Runs after the component updates (re-renders).
+
+```lua
+setup = function()
+    onUpdated(function()
+        print("Component updated!")
+    end)
+end
+```
+
+---
+
+### `onBeforeUnmount(callback: () -> ())`
+
+Runs right before the component is unmounted, before cleanup begins.
+
+```lua
+setup = function()
+    local data = ref({ important = "state" })
+    
+    onBeforeUnmount(function()
+        print("Component is about to unmount!")
+        -- Good for: Save final state, show confirmation dialogs
+        saveToDataStore(data.value)
+    end)
+end
+```
+
+**Use Cases:**
+
+- Saving important state before component is destroyed
+- Showing "unsaved changes" confirmation
+- Final data synchronization
+
+---
+
+### `onUnmounted(callback: () -> ())`
+
+Runs when the component is about to be unmounted.
+
+```lua
+setup = function()
+    local connection
+    
+    onMounted(function()
+        connection = someEvent:Connect(function() end)
+    end)
+    
+    onUnmounted(function()
+        print("Component unmounting!")
+        if connection then
+            connection:Disconnect()
+        end
+    end)
+end
+```
+
+**Lifecycle Order:**
+
+1. `setup()` is called
+2. `onBeforeMount()` callbacks run
+3. Component renders for the first time
+4. `onMounted()` callbacks run
+5. **On reactive change:**
+   - `onBeforeUpdate()` callbacks run
+   - Component re-renders (patch)
+   - `onUpdated()` callbacks run
+6. **On unmount:**
+   - `onBeforeUnmount()` callbacks run
+   - `onUnmounted()` callbacks run
+   - Component cleanup
+
+---
+
+### `onErrorCaptured(callback: (err: string, instance: ComponentInstance, info: string) -> boolean?)`
+
+Catches errors from child components (error boundary).
+
+```lua
+setup = function()
+    onErrorCaptured(function(err, instance, info)
+        warn("Error caught in child:", err, info)
+        
+        -- Log to analytics
+        logError(err, instance, info)
+        
+        -- Return true to stop error propagation
+        -- Return false or nil to continue propagating up
+        return true
+    end)
+    
+    return function()
+        return h("Frame", {}, {
+            h(ChildComponent) -- Errors here will be caught
+        })
+    end
+end
+```
+
+**Parameters:**
+
+- `err`: Error message string
+- `instance`: Component instance that threw the error
+- `info`: Additional context about where the error occurred
+
+**Return Value:**
+
+- `true`: Stop error propagation (error is handled)
+- `false` or `nil`: Continue propagating to parent error boundaries
+
+**Use Cases:**
+
+- Error logging and monitoring
+- Graceful degradation (show fallback UI)
+- Prevent entire app crash from child component errors
+- User-friendly error messages
+
+---
+
+### `onTransition(name: string, callback: (el: Instance) -> ())`
+
+Registers a transition hook for coordinated animations. Allows fine-grained control over element enter/leave transitions.
+
+```lua
+setup = function()
+    onTransition("before-enter", function(el)
+        -- Set initial state before element appears
+        el.BackgroundTransparency = 1
+        el.Size = UDim2.fromScale(0, 0)
+    end)
+    
+    onTransition("enter", function(el)
+        -- Animate element entering
+        local tween = TweenService:Create(
+            el,
+            TweenInfo.new(0.3),
+            { BackgroundTransparency = 0, Size = UDim2.fromScale(1, 1) }
+        )
+        tween:Play()
+    end)
+    
+    onTransition("after-enter", function(el)
+        -- Cleanup or trigger next animation
+        print("Element entered:", el.Name)
+    end)
+    
+    onTransition("before-leave", function(el)
+        -- Prepare for exit animation
+    end)
+    
+    onTransition("leave", function(el)
+        -- Animate element leaving
+        local tween = TweenService:Create(
+            el,
+            TweenInfo.new(0.2),
+            { BackgroundTransparency = 1 }
+        )
+        tween:Play()
+    end)
+    
+    onTransition("after-leave", function(el)
+        -- Cleanup after element is removed
+    end)
+end
+```
+
+**Hook Names:**
+
+- `before-enter`: Before element is added to DOM
+- `enter`: During element enter animation
+- `after-enter`: After element enter animation completes
+- `before-leave`: Before element leave animation
+- `leave`: During element leave animation
+- `after-leave`: After element is removed from DOM
+
+**Use Cases:**
+
+- Coordinated list animations (stagger effect)
+- Complex multi-stage transitions
+- Custom easing and timing control
+- Chaining animations across components
+- Reusable transition patterns
+
+**Note:** Must be called within `setup()`. Hooks are called automatically by the transition system.
+
+---
+
+## Directives
+
+Directives are special attributes that apply custom behavior to elements.
+
+### Built-in Directives
+
+#### `v-focus`
+
+Automatically focuses an element when mounted.
+
+```lua
+h("TextBox", {
+    __directives = {
+        { name = "focus", value = true }
+    },
+    PlaceholderText = "Auto-focused"
+})
+```
+
+#### `v-click-outside`
+
+Triggers a callback when clicking outside an element.
+
+```lua
+local showMenu = ref(true)
+
+h("Frame", {
+    __directives = {
+        {
+            name = "click-outside",
+            value = function()
+                showMenu.value = false
+            end
+        }
+    }
+})
+```
+
+#### `v-drag`
+
+Makes a GuiObject draggable via mouse or touch input.
+
+```lua
+h("Frame", {
+    Size = UDim2.fromOffset(300, 200),
+    __directives = {
+        { name = "drag", value = true }
+    }
+})
+```
+
+**Features:**
+
+- Mouse and touch support
+- Smooth dragging with InputChanged tracking
+- Maintains relative position during drag
+
+#### `v-fade-in`
+
+Recursively animates all GUI elements from transparent to visible with advanced options.
+
+```lua
+h("ScreenGui", {}, {
+    h("Frame", {
+        __directives = {
+            { 
+                name = "fade-in", 
+                value = { 
+                    duration = 1.0,      -- Animation duration (default: 0.5)
+                    delay = 0.2,         -- Delay before start (default: 0)
+                    waitForLoad = true,  -- Wait for game load (default: false)
+                    renderWait = 0.5     -- Component mount wait (default: 0.5)
+                } 
+            }
+        }
+    }, {
+        h("TextLabel", { Text = "Hello" }),
+        h("TextButton", { Text = "Click Me" })
+        -- All children fade in together
+    })
+})
+```
+
+**Options:**
+
+- `duration`: Animation duration in seconds
+- `delay`: Delay before animation starts
+- `waitForLoad`: Wait for `game:IsLoaded()` before animating
+- `renderWait`: Time to wait for reactive components to mount
+
+**Supported Transparency Types:**
+
+- `BackgroundTransparency` (GuiObjects)
+- `TextTransparency` (TextLabel, TextButton, TextBox)
+- `ImageTransparency` (ImageLabel, ImageButton)
+- `GroupTransparency` (CanvasGroup - recommended for performance)
+- `Transparency` (UIStroke)
+
+**Performance Tip:** Wrap content in `CanvasGroup` for better performance:
+
+```lua
+h("CanvasGroup", {
+    __directives = {{ name = "fade-in", value = { duration = 0.8 } }}
+}, {
+    -- Single GroupTransparency tween instead of many individual tweens
+    h("Frame", ...),
+    h("TextLabel", ...),
+})
+```
+
+#### `v-show`
+
+Toggles the `Visible` property without unmounting the component. Preserves state and is more efficient than conditional rendering for frequent toggles.
+
+```lua
+local isVisible = ref(true)
+
+h("Frame", {
+    __directives = {
+        { name = "show", value = isVisible }
+    }
+}, {
+    h("TextLabel", { Text = "Toggle me!" })
+})
+
+-- Toggle visibility (component stays mounted)
+isVisible.value = false  -- Hides (Visible = false)
+isVisible.value = true   -- Shows (Visible = true)
+```
+
+**Use Cases:**
+
+- Dropdowns and menus that toggle frequently
+- Conditional UI that needs to preserve scroll position or input state
+- Performance optimization (no unmount/remount overhead)
+
+**Comparison with conditional rendering:**
+
+```lua
+-- v-show: Component stays in memory, just hidden
+h("Frame", {
+    __directives = {{ name = "show", value = isVisible }}
+})
+
+-- Conditional rendering: Component is destroyed/recreated
+isVisible.value and h("Frame", ...) or nil
+```
+
+#### `v-preload`
+
+Preloads assets using `ContentProvider` to prevent pop-in during animations and improve perceived performance.
+
+```lua
+-- Preload single asset
+h("ImageLabel", {
+    Image = "rbxassetid://123456789",
+    __directives = {
+        { name = "preload", value = "rbxassetid://123456789" }
+    }
+})
+
+-- Preload multiple assets
+h("Frame", {
+    __directives = {
+        { 
+            name = "preload", 
+            value = {
+                "rbxassetid://123456789",  -- Image
+                "rbxassetid://987654321",  -- Another image
+                12345678,                  -- Asset ID as number
+            }
+        }
+    }
+}, {
+    h("ImageLabel", { Image = "rbxassetid://123456789" }),
+    h("ImageLabel", { Image = "rbxassetid://987654321" }),
+})
+```
+
+**Accepted Value Types:**
+
+- `number`: Asset ID (converted to `rbxassetid://` URL)
+- `string`: Asset URL or asset ID
+- `{number | string}`: Array of asset IDs/URLs
+
+**Use Cases:**
+
+- Preload images before fade-in animations to prevent white flash
+- Preload character meshes and textures in character selection screens
+- Preload UI icons and badges during loading screens
+- Preload sound effects before gameplay starts
+
+**Performance Benefits:**
+
+- Prevents "pop-in" where assets appear after UI is visible
+- Smoother fade-in animations (assets already loaded)
+- Better user experience during initial load
+- Asynchronous loading doesn't block rendering
+
+**Example with fade-in:**
+
+```lua
+h("Frame", {
+    __directives = {
+        { name = "preload", value = { 123456, 789012 } },
+        { name = "fade-in", value = { duration = 1.0, waitForLoad = true } }
+    }
+}, {
+    h("ImageLabel", { Image = "rbxassetid://123456" }),
+    h("ImageLabel", { Image = "rbxassetid://789012" }),
+})
+-- Assets preload first, then fade-in animates smoothly
+```
+
+---
+
+#### `v-memo`
+
+Memoizes element rendering based on a dependency array. Only re-renders when dependencies change (shallow comparison). Useful for optimizing expensive components.
+
+```lua
+local ExpensiveList = defineComponent({
+    setup = function(props)
+        local items = ref(props.items)
+        local selectedId = ref(nil)
+        
+        return function()
+            return h("Frame", {}, 
+                Rivue.hFor(items.value, function(item)
+                    -- Only re-render when item or selectedId changes
+                    return h("TextButton", {
+                        Text = item.name,
+                        __directives = {
+                            { 
+                                name = "memo",
+                                value = { item, selectedId.value }
+                            }
+                        },
+                        onClick = function()
+                            selectedId.value = item.id
+                        end
+                    })
+                end)
+            )
+        end
+    end
+})
+```
+
+**Value Format:**
+
+- `{ any }`: Array of dependencies to watch
+- Only updates element if any dependency changes (shallow comparison)
+
+**Use Cases:**
+
+- Large lists with expensive render logic
+- Components with complex computations
+- Reduce re-renders of static content
+- Optimize child components in frequently updating parents
+
+**Comparison with v-once:**
+
+- `v-memo`: Conditionally skips updates based on deps
+- `v-once`: Always skips updates after first render
+
+**Performance Impact:**
+
+```lua
+-- Without v-memo: Re-renders on every parent update
+h("Frame", { Text = expensiveComputation() })
+
+-- With v-memo: Only re-renders when dep1 or dep2 change
+h("Frame", {
+    Text = expensiveComputation(),
+    __directives = {
+        { name = "memo", value = { dep1.value, dep2.value } }
+    }
+})
+```
+
+---
+
+#### `v-once`
+
+Renders element and children only once. Subsequent updates are skipped entirely. Perfect for static content that never changes.
+
+```lua
+local StaticHeader = defineComponent({
+    setup = function()
+        local timestamp = os.time()  -- Captured once
+        
+        return function()
+            return h("TextLabel", {
+                Text = "App loaded at: " .. timestamp,
+                __directives = {
+                    { name = "once", value = true }
+                }
+            })
+        end
+    end
+})
+
+-- Large static content
+h("Frame", {
+    __directives = {
+        { name = "once", value = true }
+    }
+}, {
+    h("TextLabel", { Text = "Welcome to the app!" }),
+    h("TextLabel", { Text = "Version 1.0.0" }),
+    h("ImageLabel", { Image = "rbxassetid://logo" }),
+    -- All children rendered once and never updated
+})
+```
+
+**Use Cases:**
+
+- Static headers and footers
+- Welcome messages
+- Version info
+- Logos and branding
+- Terms of service text
+- Any content that never changes
+
+**Performance Benefits:**
+
+```lua
+-- Without v-once: Re-runs expensive computation on every render
+local result = ref(1)
+
+h("TextLabel", {
+    Text = "Result: " .. expensiveComputation(result.value)
+})
+-- expensiveComputation called every time result changes
+
+-- With v-once: Computation runs only once
+h("TextLabel", {
+    Text = "Initial result: " .. expensiveComputation(result.value),
+    __directives = {
+        { name = "once", value = true }
+    }
+})
+-- expensiveComputation called only on first render
+```
+
+**Common Pattern - Static Lists:**
+
+```lua
+local categories = { "Home", "Shop", "Profile", "Settings" }
+
+-- Render once, never update
+h("Frame", {},
+    Rivue.hFor(categories, function(category)
+        return h("TextButton", {
+            Text = category,
+            __directives = {
+                { name = "once", value = true }
+            }
+        })
+    end)
+)
+```
+
+---
+
+### v-model Helpers
+
+#### `vModelText(ref: Ref<string>, options?: { debounce: number? }): { Text: string, onTextChanged: function }`
+
+Two-way binding for TextBox/TextLabel with optional debounce.
+
+```lua
+local inputText = ref("")
+
+-- Immediate updates (no debounce)
+h("TextBox", Rivue.vModelText(inputText))
+
+-- Debounced updates (waits 150ms after last keystroke)
+h("TextBox", Rivue.vModelText(inputText, { debounce = 150 }))
+
+-- Equivalent to:
+h("TextBox", {
+    Text = inputText.value,
+    onTextChanged = function(new)
+        inputText.value = new -- or debounced update
+    end
+})
+```
+
+**Parameters:**
+
+- `ref`: Reactive reference to bind
+- `options` (optional):
+  - `debounce`: Delay in milliseconds before updating ref (default: 0)
+
+**Use cases for debounce:**
+
+- Search inputs (reduce API call frequency)
+- Expensive validations or computations
+- IME/composition-heavy text input
+- Rate-limited operations
+
+#### `vModelProp(ref: Ref<any>, propName: string, eventName?: string)`
+
+Generic two-way binding for any property.
+
+```lua
+local volume = ref(0.5)
+
+h("SomeCustomSlider", Rivue.vModelProp(volume, "Volume", "onVolumeChanged"))
+```
+
+---
+
+### Custom Directives
+
+Register custom directives:
+
+```lua
+Rivue.directives.register("my-directive", {
+    mounted = function(element, value)
+        print("Directive mounted on", element, "with value", value)
+        -- Return cleanup data if needed
+        return { someData = true }
+    end,
+    
+    updated = function(element, value, oldCleanup)
+        print("Directive updated")
+    end,
+    
+    unmounted = function(element, cleanup)
+        print("Directive unmounted, cleanup:", cleanup)
+    end
+})
+
+-- Usage
+h("Frame", {
+    __directives = {
+        { name = "my-directive", value = "some value" }
+    }
+})
+```
+
+---
+
+## Utilities
+
+### Async Utilities
+
+#### `utils.debounce(fn: function, ms: number): function`
+
+Creates a debounced function that delays execution.
+
+**⚠️ Unit Clarification:** Expects **milliseconds**. Values < 1 are automatically converted from seconds to milliseconds for backward compatibility.
+
+```lua
+-- ✅ Recommended: Use milliseconds explicitly
+local debouncedSave = Rivue.utils.debounce(function()
+    print("Saving...")
+end, 500)  -- 500 milliseconds
+
+-- ✅ Also works: Values < 1 auto-convert to milliseconds
+local debouncedSave = Rivue.utils.debounce(function()
+    print("Saving...")
+end, 0.5)  -- Auto-converts to 500 milliseconds
+
+-- Call multiple times, only executes once after 500ms of inactivity
+debouncedSave()
+debouncedSave()
+debouncedSave()
+
+-- Cancellation support
+local debounced = Rivue.utils.debounce(function()
+    print("This won't run")
+end, 1000)
+
+debounced()
+debounced:cancel()  -- Cancels pending execution
+```
+
+**Returns:** A debounced function with a `cancel()` method.
+
+---
+
+#### `utils.throttle(fn: function, ms: number): function`
+
+Creates a throttled function that executes at most once per interval.
+
+**⚠️ Unit Clarification:** Expects **milliseconds**. Values < 1 are automatically converted from seconds to milliseconds for backward compatibility.
+
+```lua
+-- ✅ Recommended: Use milliseconds explicitly
+local throttledUpdate = Rivue.utils.throttle(function()
+    print("Updating...")
+end, 1000)  -- 1000 milliseconds = 1 second
+
+-- ✅ Also works: Values < 1 auto-convert to milliseconds
+local throttledUpdate = Rivue.utils.throttle(function()
+    print("Updating...")
+end, 0.1)  -- Auto-converts to 100 milliseconds
+
+-- Executes immediately on first call, then at most once per second
+for i = 1, 100 do
+    throttledUpdate()  -- Only executes ~2-3 times for 100 calls
+end
+
+-- Cancellation support
+local throttled = Rivue.utils.throttle(function()
+    print("Throttled")
+end, 500)
+
+throttled()
+throttled:cancel()  -- Cancels any pending throttled execution
+```
+
+**Returns:** A throttled function with a `cancel()` method.
+
+---
+
+#### `utils.nextTick(fn: () -> ())`
+
+Defers execution to the next micro-task.
+
+```lua
+Rivue.utils.nextTick(function()
+    print("Next tick!")
+end)
+```
+
+---
+
+#### `utils.nextFrame(fn: () -> ())`
+
+Defers execution to the next Heartbeat frame.
+
+```lua
+Rivue.utils.nextFrame(function()
+    print("Next frame!")
+end)
+```
+
+---
+
+#### `utils.useRaf(fn: (deltaTime: number) -> ()): { stop: () -> () }`
+
+Runs a function every RenderStepped frame.
+
+```lua
+local raf = Rivue.utils.useRaf(function(dt)
+    print("Delta time:", dt)
+end)
+
+-- Stop the animation frame loop
+raf.stop()
+```
+
+---
+
+### Other Utilities
+
+#### `utils.filterForClient(player: Player, text: string): string`
+
+Filters text using TextService (for chat/user input).
+
+```lua
+local filtered = Rivue.utils.filterForClient(player, "Hello world!")
+```
+
+#### `utils.profiler`
+
+Performance profiler for measuring code execution time. Automatically enabled in Studio, disabled in production.
+
+```lua
+-- Basic usage
+Rivue.utils.profiler:start("myOperation")
+-- ... do work ...
+local elapsed = Rivue.utils.profiler:stop("myOperation")
+print("Operation took:", elapsed, "seconds")
+
+-- Profiling component renders (automatically tracked by renderer)
+-- When enabled, patch operations are automatically profiled:
+-- - patch_mount: Time to mount new components
+-- - patch_update: Time to update existing components
+-- - patch_unmount: Time to unmount components
+
+-- Check if profiler is active
+if Rivue.utils.profiler.active then
+    print("Profiling enabled")
+end
+
+-- Manually enable/disable
+Rivue.utils.profiler.active = true -- Enable profiling
+Rivue.utils.profiler.active = false -- Disable profiling
+
+-- Profiler methods
+Rivue.utils.profiler:mark("checkpoint") -- Mark a point in time
+local duration = Rivue.utils.profiler:measure("checkpoint") -- Measure since mark
+```
+
+**Type Definition:**
+
+```lua
+type Profiler = {
+    active: boolean, -- Is profiling enabled
+    start: (name: string) -> (),
+    stop: (name: string) -> number?,
+    mark: (name: string) -> (),
+    measure: (name: string) -> number?
+}
+```
+
+**Automatic Integration:**
+
+The profiler is automatically integrated with:
+
+- **Renderer**: Patch operations (mount/update/unmount)
+- **Reactivity**: Effect execution (when manually enabled)
+- **h.luau**: VNode creation in hFor/hForParallel
+
+**Note:** Profiling has minimal overhead when disabled and is automatically disabled in production builds.
+
+---
+
+#### `utils.shallowEqual(a: any, b: any): boolean`
+
+Performs shallow equality comparison between two values. Useful for prop comparison and memoization.
+
+```lua
+local obj1 = { count = 0, name = "Alice" }
+local obj2 = { count = 0, name = "Alice" }
+local obj3 = { count = 1, name = "Alice" }
+local obj4 = { count = 0, name = "Alice", nested = { value = 10 } }
+local obj5 = { count = 0, name = "Alice", nested = { value = 10 } }
+
+print(Rivue.utils.shallowEqual(obj1, obj2)) -- true (same top-level values)
+print(Rivue.utils.shallowEqual(obj1, obj3)) -- false (different count)
+print(Rivue.utils.shallowEqual(obj4, obj5)) -- false (nested objects are different references)
+
+-- Primitives
+print(Rivue.utils.shallowEqual(5, 5)) -- true
+print(Rivue.utils.shallowEqual("hello", "hello")) -- true
+print(Rivue.utils.shallowEqual(true, false)) -- false
+
+-- Arrays
+local arr1 = { 1, 2, 3 }
+local arr2 = { 1, 2, 3 }
+print(Rivue.utils.shallowEqual(arr1, arr2)) -- true
+
+-- Use in component shouldUpdate optimization
+local function shouldComponentUpdate(oldProps, newProps)
+    return not Rivue.utils.shallowEqual(oldProps, newProps)
+end
+```
+
+**Type Definition:**
+
+```lua
+function shallowEqual(a: any, b: any): boolean
+```
+
+**Comparison Rules:**
+
+1. **Primitives**: Compared by value (`==`)
+2. **Tables**: Compared by top-level key-value pairs
+3. **Nested objects**: Compared by reference (not deeply compared)
+4. **Different types**: Always return false
+
+**Use Cases:**
+
+- Component prop comparison for shouldUpdate optimization
+- Memoization cache key comparison
+- Preventing unnecessary re-renders
+- Detecting changes in reactive state
+
+---
+
+#### `iterArray<T>(array: { T }): () -> (number?, T?)`
+
+**Also available as:** `Rivue.iterArray()`
+
+Iterator for reactive arrays that provides `ipairs`-like syntax while maintaining full reactivity tracking.
+
+**Why it's needed:** Luau's built-in `ipairs()` doesn't work with reactive proxies because it checks for `table[1]` before invoking the `__ipairs` metamethod. Since reactive proxies are empty tables with data stored internally, this check fails.
+
+**Usage:**
+
+```lua
+local items = Rivue.reactive({ "apple", "banana", "cherry" })
+
+-- ✅ Using iterArray (ipairs-like syntax)
+for i, item in Rivue.iterArray(items) do
+    print(i, item)
+end
+
+-- ✅ Also works: numeric iteration
+for i = 1, #items do
+    print(i, items[i])
+end
+
+-- ❌ Won't work: ipairs on reactive arrays
+for i, item in ipairs(items) do  -- Empty loop!
+    print(i, item)
+end
+```
+
+**Features:**
+
+- Works with both reactive and non-reactive arrays
+- Properly triggers `__len` and `__index` metamethods
+- Maintains full dependency tracking
+- Provides familiar iteration syntax
+
+**See also:** [Iterating Reactive Arrays](RUNTIME_REFERENCE.md#iterating-reactive-arrays) in Runtime Reference for detailed explanation.
+
+---
+
+### Scheduler
+
+Rivue includes a built-in job scheduler for efficient batching and prioritization of reactive updates.
+
+#### `scheduler.queueJob(fn: () -> (), mode?: "micro" | "render" | "heartbeat"): () -> ()`
+
+Queue a job to run at the specified priority level.
+
+**Parameters:**
+
+- `fn: () -> ()` - Function to execute
+- `mode?: "micro" | "render" | "heartbeat"` - Execution timing (default: `"micro"`)
+
+**Returns:** A cancellation function that prevents the job from executing.
+
+**Modes:**
+
+1. **`"micro"` (default)** - Runs on next micro-task (via `task.defer`)
+   - **Single flush per tick:** All micro jobs are batched and flushed once per tick
+   - **Deduplication:** Same function queued multiple times executes only once per flush
+   - **Re-queueable:** Can queue the same function again after flush completes
+   - Best for reactive updates, watchers, and effects
+
+2. **`"render"` - Runs on next RenderStepped**
+   - Best for visual updates, animations
+   - Runs before each frame renders
+
+3. **`"heartbeat"` - Runs on next Heartbeat**
+   - Best for physics, game logic
+   - Runs after physics simulation
+
+**Usage:**
+
+```lua
+local scheduler = Rivue.scheduler
+
+-- Queue a micro job (batched, deduplicated)
+local updateUI = function()
+    print("UI updated")
+end
+
+scheduler.queueJob(updateUI, "micro")  -- Queued
+scheduler.queueJob(updateUI, "micro")  -- Deduplicated (same function)
+scheduler.queueJob(updateUI, "micro")  -- Deduplicated (same function)
+-- Result: updateUI executes once on next micro-task
+
+-- After flush completes, can queue again
+Rivue.utils.nextTick(function()
+    scheduler.queueJob(updateUI, "micro")  -- New batch, will execute
+end)
+
+-- Cancellation
+local cancel = scheduler.queueJob(function()
+    print("This won't run")
+end, "micro")
+
+cancel()  -- Prevents execution
+
+-- Render mode for animations
+scheduler.queueJob(function()
+    -- Update animation frame
+end, "render")
+
+-- Heartbeat mode for game logic
+scheduler.queueJob(function()
+    -- Update game state
+end, "heartbeat")
+```
+
+**Deduplication Behavior:**
+
+```lua
+local count = 0
+
+local increment = function()
+    count = count + 1
+    print("Count:", count)
+end
+
+-- Queue same function 3 times in same tick
+scheduler.queueJob(increment, "micro")
+scheduler.queueJob(increment, "micro")
+scheduler.queueJob(increment, "micro")
+
+-- After flush: prints "Count: 1" (executed once)
+
+-- Queue different functions - all execute
+scheduler.queueJob(function() print("A") end, "micro")
+scheduler.queueJob(function() print("B") end, "micro")
+scheduler.queueJob(function() print("C") end, "micro")
+-- After flush: prints "A", "B", "C"
+```
+
+**Performance Notes:**
+
+- Micro mode uses a single `task.defer` per tick, regardless of how many jobs are queued
+- Deduplication prevents redundant work from multiple reactive triggers
+- Batching reduces overhead and improves cache locality
+
+**Use Cases:**
+
+- Reactive system uses micro mode for batched effect updates
+- Component lifecycle hooks use micro mode for batched updates
+- Custom animations can use render mode for frame-aligned updates
+- Game logic can use heartbeat mode for physics-aligned updates
+
+---
+
+## Luau & Roblox Quirks
+
+This section documents Luau-specific behaviors and Roblox API quirks that affect Rivue usage.
+
+### Reactive Proxies and `pairs()`
+
+**Issue:** Luau's `pairs()` doesn't work directly on reactive proxies created with `reactive()` or `shallowReactive()`.
+
+**Why:** Reactive proxies are empty tables with a metatable. Data is stored internally, and `pairs()` only iterates the actual table keys (which are empty).
+
+**Solution:** Use `toRaw()` to get the underlying data before iterating.
+
+```lua
+local state = Rivue.reactive({
+    name = "Alice",
+    age = 30,
+    city = "New York"
+})
+
+-- ❌ Won't work: pairs() on reactive proxy
+for key, value in pairs(state) do
+    print(key, value)  -- Empty loop! No output
+end
+
+-- ✅ Correct: Use toRaw() before pairs()
+local raw = Rivue.toRaw(state)
+for key, value in pairs(raw) do
+    print(key, value)  -- Works! Prints all key-value pairs
+end
+
+-- ✅ Alternative: Access properties directly
+print(state.name)   -- "Alice" - works fine
+print(state.age)    -- 30 - works fine
+state.city = "LA"   -- Works fine, triggers reactivity
+```
+
+### Reactive Arrays and `ipairs()`
+
+**Issue:** Luau's `ipairs()` doesn't work on reactive arrays.
+
+**Why:** `ipairs()` checks for `table[1]` before invoking the `__ipairs` metamethod. Reactive proxies are empty tables, so this check fails.
+
+**Solution:** Use `iterArray()` or numeric iteration.
+
+```lua
+local items = Rivue.reactive({ "apple", "banana", "cherry" })
+
+-- ❌ Won't work: ipairs() on reactive arrays
+for i, item in ipairs(items) do
+    print(i, item)  -- Empty loop! No output
+end
+
+-- ✅ Correct: Use iterArray()
+for i, item in Rivue.iterArray(items) do
+    print(i, item)  -- Works! Prints all items with indices
+end
+
+-- ✅ Alternative: Numeric iteration
+for i = 1, #items do
+    print(i, items[i])  -- Works! Prints all items
+end
+
+-- ❌ Won't track reactivity: toRaw() + ipairs
+local raw = Rivue.toRaw(items)
+for i, item in ipairs(raw) do
+    print(i, item)  -- Works, but won't trigger reactive updates
+end
+```
+
+### Operator on Reactive Arrays
+
+**Status:** ✅ Works correctly
+
+```lua
+local items = Rivue.reactive({ 1, 2, 3, 4, 5 })
+
+print(#items)  -- 5 (correctly triggers __len metamethod)
+
+items[6] = 6
+print(#items)  -- 6 (reactivity tracked)
+```
+
+### Property Access on Reactive Objects
+
+**Status:** ✅ Works correctly
+
+```lua
+local state = Rivue.reactive({
+    nested = { count = 0 }
+})
+
+-- ✅ Direct property access works
+print(state.nested.count)  -- 0
+state.nested.count = 5     -- Triggers reactivity
+
+-- ✅ Dynamic keys work
+local key = "nested"
+print(state[key].count)    -- 5
+```
+
+### Time Units: Milliseconds vs Seconds
+
+**Issue:** Roblox APIs inconsistently use seconds (e.g., `task.wait()`) vs milliseconds (e.g., TweenInfo).
+
+**Rivue Convention:** Rivue prefers **milliseconds** for consistency with web standards (JavaScript, CSS).
+
+**Auto-Conversion:** `debounce()` and `throttle()` auto-convert values < 1 from seconds to milliseconds for backward compatibility.
+
+```lua
+-- ✅ Recommended: Use milliseconds explicitly
+Rivue.utils.debounce(fn, 500)   -- 500ms
+Rivue.utils.throttle(fn, 1000)  -- 1000ms = 1 second
+
+-- ✅ Also works: Auto-converts values < 1
+Rivue.utils.debounce(fn, 0.5)   -- Auto-converts to 500ms
+Rivue.utils.throttle(fn, 0.1)   -- Auto-converts to 100ms
+
+-- Comparison with Roblox APIs
+task.wait(0.5)        -- 0.5 seconds (Roblox convention)
+task.delay(1, fn)     -- 1 second (Roblox convention)
+
+TweenInfo.new(0.5)    -- 0.5 seconds (TweenInfo expects seconds)
+TweenInfo.new(500)    -- 500 seconds (not milliseconds!)
+```
+
+**Recommendation:** Always use milliseconds explicitly in Rivue utilities to avoid confusion.
+
+### Instance Property Reactivity
+
+**Status:** ✅ Works with `vModel` directives
+
+```lua
+-- ✅ Correct: Use vModel for two-way binding
+local inputText = Rivue.ref("")
+
+h("TextBox", Rivue.vModelText(inputText))
+
+-- User types "hello" → inputText.value becomes "hello"
+-- Code sets inputText.value = "world" → TextBox.Text becomes "world"
+
+-- ❌ Won't work: Direct property binding isn't reactive
+h("TextBox", {
+    Text = inputText.value,  -- Only sets initial value, doesn't update
+    [Rivue.Changed("Text")] = function(new)
+        inputText.value = new  -- Manual two-way binding (verbose)
+    end
+})
+```
+
+### Table Mutation Detection
+
+**Issue:** Luau doesn't have native Proxy support. Rivue uses metatables to intercept property access.
+
+**Limitation:** Direct table mutation (e.g., `table.insert`, `table.remove`) doesn't trigger reactivity without special handling.
+
+**Solution:** Use array index assignment or Rivue utilities.
+
+```lua
+local items = Rivue.reactive({ "a", "b", "c" })
+
+-- ❌ Won't trigger reactivity
+table.insert(items, "d")  -- Added, but watchers don't run
+
+-- ✅ Correct: Use index assignment
+items[#items + 1] = "d"  -- Triggers reactivity
+
+-- ✅ Also correct: Replace entire array
+items.value = { "a", "b", "c", "d" }  -- If using ref
+
+-- ✅ Correct: Use reactive ref methods (if available)
+local itemsRef = Rivue.ref({ "a", "b", "c" })
+itemsRef.value[#itemsRef.value + 1] = "d"  -- Triggers reactivity
+```
+
+**Advanced:** For comprehensive array reactivity, consider wrapping mutations:
+
+```lua
+local function pushItem(reactiveArray, item)
+    reactiveArray[#reactiveArray + 1] = item
+end
+
+local function removeItem(reactiveArray, index)
+    table.remove(Rivue.toRaw(reactiveArray), index)
+    -- Manually trigger update if needed
+    Rivue.triggerRef(reactiveArray)  -- If using refs
+end
+```
+
+---
+
