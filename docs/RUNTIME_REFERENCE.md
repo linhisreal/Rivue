@@ -1848,3 +1848,705 @@ function trigger(target: table, key: string): ()
 
 ---
 
+## h.luau
+
+Hyperscript function and helpers for creating VNodes.
+
+### Module Exports
+
+```lua
+return {
+    h: (type_: string | table | function, props: table?, children: any?) -> VNode,
+    hIf: (cond: boolean, vnode: VNode?) -> VNode?,
+    hFor: <T>(list: { T }, mapper: (item: T, index: number) -> VNode?) -> { VNode }
+}
+```
+
+### Type Definitions
+
+```lua
+type VNode = {
+    type: string | table | function,
+    props: { [string]: any }?,
+    children: { VNode | string | function },
+    key: any?,
+    _uid: {}
+}
+```
+
+### Function Signatures
+
+#### `h(type, props?, children?): VNode`
+
+```lua
+function h(
+    type_: string | table | ((props: table) -> VNode),
+    props: { [string]: any }?,
+    children: string | number | table | function | { any }?
+): VNode
+```
+
+Creates a virtual node.
+
+**Parameters:**
+- `type_`: Element class name, component definition, or functional component
+- `props`: Properties/attributes for the element
+- `children`: Child nodes (VNodes, strings, numbers, functions, or arrays)
+
+**Returns:** VNode table
+
+**Example:**
+```lua
+-- Element
+h("Frame", {
+    Size = UDim2.fromOffset(100, 100),
+    BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+})
+
+-- With children
+h("Frame", { Size = UDim2.fromOffset(200, 200) }, {
+    h("TextLabel", { Text = "Child 1" }),
+    h("TextLabel", { Text = "Child 2" })
+})
+
+-- String child (auto-converted to TextLabel or set as Text)
+h("Frame", {}, "Hello")
+
+-- Number child
+h("TextLabel", {}, 42) -- Converted to "42"
+
+-- Function child (evaluated during render)
+h("Frame", {}, function()
+    return h("TextLabel", { Text = "Dynamic" })
+end)
+
+-- Component
+h(MyComponent, { title = "Hello" })
+
+-- Functional component
+h(function(props)
+    return h("TextLabel", { Text = props.message })
+end, { message = "Hi" })
+```
+
+---
+
+#### `hIf(condition: boolean, vnode: VNode?): VNode?`
+
+```lua
+function hIf(cond: boolean, vnode: VNode?): VNode?
+```
+
+Conditional rendering. Returns vnode if condition is true, nil otherwise.
+
+**Example:**
+```lua
+hIf(showLabel, h("TextLabel", { Text = "Visible when true" }))
+```
+
+---
+
+#### `hFor<T>(list: { T }, mapper: (item: T, index: number) -> VNode?): { VNode }`
+
+```lua
+function hFor<T>(
+    list: { T },
+    mapper: (item: T, index: number) -> VNode?
+): { VNode }
+```
+
+List rendering. Maps each item to a VNode.
+
+**Example:**
+```lua
+local items = { "Apple", "Banana", "Cherry" }
+
+hFor(items, function(item, index)
+    return h("TextLabel", {
+        key = index,
+        Text = item,
+        LayoutOrder = index
+    })
+end)
+```
+
+---
+
+### Internal Implementation
+
+#### `normalizeChildren(children: any): { VNode | string | function }`
+
+```lua
+function nomalizeChildren(children: any): { any }
+```
+
+Normalizes children to an array format:
+- `nil` → `{}`
+- `string` or `number` → `{ tostring(children) }`
+- `table` → `children`
+- `function` → `{ children }`
+- Other → `{ tostring(children) }`
+
+---
+
+## component.luau
+
+Component instance lifecycle and management.
+
+### Module Exports
+
+```lua
+return {
+    createComponentInstance: (vnode: VNode, parent: ComponentInstance?) -> (ComponentInstance, ComponentContext),
+    onBeforeMount: (fn: () -> ()) -> (),
+    onMounted: (fn: () -> ()) -> (),
+    onBeforeUpdate: (fn: () -> ()) -> (),
+    onUpdated: (fn: () -> ()) -> (),
+    onBeforeUnmount: (fn: () -> ()) -> (),
+    onUnmounted: (fn: () -> ()) -> (),
+    setCurrentInstance: (instance: ComponentInstance?) -> (),
+    getCurrentInstance: () -> ComponentInstance?
+}
+```
+
+### Type Definitions
+
+```lua
+type ComponentInstance = {
+    vnode: VNode,
+    type: ComponentDefinition,
+    props: { [string]: any },
+    attrs: { [string]: any },  -- Non-declared props
+    exposed: { [string]: any }?,  -- Public API exposed via ctx.expose()
+    parent: ComponentInstance?,
+    provides: { [any]: any },
+    isMounted: boolean,
+    subTree: VNode?,
+    el: Instance?,
+    cleanupCbs: { () -> () },
+    beforeMountCbs: { () -> () },
+    mountedCbs: { () -> () },
+    beforeUpdateCbs: { () -> () },
+    updatedCbs: { () -> () },
+    beforeUnmountCbs: { () -> () },
+    unmountedCbs: { () -> () },
+    slots: { VNode },
+    pendingJobs: { any },
+    render: (() -> VNode)?,
+    setupState: any,
+    
+    setupComponent: (self: ComponentInstance) -> (),
+    runBeforeMount: (self: ComponentInstance) -> (),
+    runMounted: (self: ComponentInstance) -> (),
+    runBeforeUpdate: (self: ComponentInstance) -> (),
+    runUpdated: (self: ComponentInstance) -> (),
+    runBeforeUnmount: (self: ComponentInstance) -> (),
+    runUnmounted: (self: ComponentInstance) -> ()
+}
+
+type ComponentContext = {
+    emit: (eventName: string, ...any) -> (),
+    provide: (key: any, value: any) -> (),
+    inject: (key: any, default: any?) -> any,
+    attrs: { [string]: any },  -- Non-declared props
+    expose: (exposed: { [string]: any }?) -> (),  -- Expose public API
+    slots: { VNode },
+    onUnmounted: (fn: () -> ()) -> ()
+}
+
+type PropSpec = {
+    type: "string" | "number" | "boolean" | "table" | "function",
+    required: boolean?,
+    default: any?,  -- Default value (primitive or factory function)
+    validator: ((value: any) -> boolean)?  -- Custom validation function
+}
+
+type PropSchema = { [string]: PropSpec }
+
+type ComponentDefinition = {
+    __is_component: true,
+    setup: ((props: table, ctx: ComponentContext) -> (() -> VNode))?,
+    render: ((props: table) -> VNode)?,
+    props: PropSchema?,
+    inheritAttrs: boolean?,  -- Whether to auto-apply attrs to root element
+    __name: string?
+}
+```
+
+### Function Signatures
+
+#### `createComponentInstance(vnode: VNode, parent?: ComponentInstance): (ComponentInstance, ComponentContext)`
+
+```lua
+function createComponentInstance(
+    vnode: VNode,
+    parent: ComponentInstance?
+): (ComponentInstance, ComponentContext)
+```
+
+Creates a component instance with lifecycle management.
+
+**Returns:** `(instance, context)` tuple
+
+**Instance Methods:**
+- `setupComponent()`: Runs setup and initializes render function
+- `runBeforeMount()`: Executes all beforeMount callbacks
+- `runMounted()`: Executes all mounted callbacks
+- `runBeforeUpdate()`: Executes all beforeUpdate callbacks
+- `runUpdated()`: Executes all updated callbacks
+- `runBeforeUnmount()`: Executes all beforeUnmount callbacks
+- `runUnmounted()`: Executes all unmounted and cleanup callbacks
+
+**Props and Attrs:**
+- Props are validated and defaults applied during instance creation
+- Non-declared props are separated into `attrs` for pass-through scenarios
+- Access via `ctx.attrs` in setup function
+
+**Attrs Example:**
+```lua
+-- Component definition with props schema
+local MyComponent = {
+    props = {
+        title = { type = "string" },  -- Declared prop
+        count = { type = "number" }   -- Declared prop
+    },
+    setup = function(props, ctx)
+        -- props.title and props.count are declared props
+        -- ctx.attrs contains any additional props passed by parent
+        
+        print(ctx.attrs.onClick)  -- Access non-declared prop
+        print(ctx.attrs.customData)  -- Access non-declared prop
+        
+        return function()
+            -- Can pass attrs to child elements
+            return h("Frame", ctx.attrs)
+        end
+    end
+}
+
+-- Parent passes both declared and non-declared props:
+-- h(MyComponent, {
+--     title = "Hello",      -- Declared prop → goes to props.title
+--     count = 5,            -- Declared prop → goes to props.count
+--     onClick = handler,    -- Non-declared → goes to ctx.attrs.onClick
+--     customData = "test"   -- Non-declared → goes to ctx.attrs.customData
+-- })
+```
+
+**Attrs Use Cases:**
+- Pass-through props to child elements
+- Event handlers on component root
+- Custom attributes for styling/behavior
+- Flexible component APIs without strict prop schemas
+
+**Inherit Attrs:**
+
+By default, attrs are NOT automatically applied to the component's root element. To enable automatic application, set `inheritAttrs = true` in the component definition:
+
+```lua
+local MyComponent = {
+    props = {
+        title = { type = "string" }
+    },
+    inheritAttrs = true,  -- Auto-apply attrs to root element
+    
+    setup = function(props, ctx)
+        return function()
+            -- Attrs automatically merged into root Frame props
+            return h("Frame", {
+                Size = UDim2.fromOffset(200, 100)
+                -- ctx.attrs will be automatically merged here
+            })
+        end
+    end
+}
+
+-- Parent usage:
+-- h(MyComponent, {
+--     title = "Hello",           -- Declared prop
+--     BackgroundColor3 = Color3.new(1, 0, 0),  -- Auto-applied to root Frame
+--     onClick = handler           -- Auto-applied to root Frame
+-- })
+```
+
+**When to use `inheritAttrs`:**
+- Component is a thin wrapper around a single element
+- You want attrs to automatically apply to the root
+- Simplifies pass-through scenarios
+
+**When NOT to use `inheritAttrs`:**
+- Component has complex internal structure
+- You want manual control over attr placement
+- Attrs should go to a specific child, not root
+
+---
+
+#### Lifecycle Hook Registration
+
+Must be called within a component's `setup` function.
+
+##### `onBeforeMount(fn: () -> ())`
+
+```lua
+function onBeforeMount(fn: () -> ()): ()
+```
+
+Registers a callback to run **before** component is mounted (before first render).
+
+**Use cases:**
+- Prepare data before rendering
+- Validate props
+- Setup external connections
+- Load initial state
+
+**Example:**
+```lua
+setup = function()
+    onBeforeMount(function()
+        print("About to mount - preparing data...")
+    end)
+end
+```
+
+**Execution order:** `setup()` → `onBeforeMount` → first render → `onMounted`
+
+---
+
+##### `onMounted(fn: () -> ())`
+
+```lua
+function onMounted(fn: () -> ()): ()
+```
+
+Registers a callback to run after component is mounted (after first render).
+
+**Use cases:**
+- Access DOM elements (Instance tree is ready)
+- Start animations
+- Fetch data
+- Setup event listeners
+
+**Example:**
+```lua
+setup = function()
+    onMounted(function()
+        print("Mounted! DOM is ready.")
+    end)
+end
+```
+
+---
+
+##### `onBeforeUpdate(fn: () -> ())`
+
+```lua
+function onBeforeUpdate(fn: () -> ()): ()
+```
+
+Registers a callback to run **before** component re-renders due to reactive changes.
+
+**Use cases:**
+- Save current state before update
+- Cancel pending operations
+- Prepare for next render
+- Debugging state transitions
+
+**Example:**
+```lua
+setup = function()
+    local previousValue = ref(nil)
+    
+    onBeforeUpdate(function()
+        previousValue.value = count.value
+        print("About to update - current:", count.value)
+    end)
+end
+```
+
+**Execution order:** reactive change → `onBeforeUpdate` → re-render → `onUpdated`
+
+---
+
+##### `onUpdated(fn: () -> ())`
+
+```lua
+function onUpdated(fn: () -> ()): ()
+```
+
+Registers a callback to run after component updates (after re-render).
+
+**Use cases:**
+- React to DOM changes
+- Restart animations
+- Update third-party libraries
+- Sync with external state
+
+**Example:**
+```lua
+setup = function()
+    onUpdated(function()
+        print("Updated! New DOM state applied.")
+    end)
+end
+```
+
+---
+
+##### `onBeforeUnmount(fn: () -> ())`
+
+```lua
+function onBeforeUnmount(fn: () -> ()): ()
+```
+
+Registers a callback to run **before** component unmounts.
+
+**Use cases:**
+- Save final state
+- Show confirmation dialogs
+- Complete pending operations
+- Graceful shutdown preparation
+
+**Example:**
+```lua
+setup = function()
+    onBeforeUnmount(function()
+        print("About to unmount - saving state...")
+        saveStateToDataStore()
+    end)
+end
+```
+
+**Execution order:** unmount triggered → `onBeforeUnmount` → `onUnmounted` → cleanup
+
+---
+
+##### `onUnmounted(fn: () -> ())`
+
+```lua
+function onUnmounted(fn: () -> ()): ()
+```
+
+Registers a callback to run after component unmounts.
+
+**Use cases:**
+- Final cleanup
+- Stop timers/connections
+- Remove event listeners
+- Free resources
+
+**Example:**
+```lua
+setup = function()
+    local connection
+    
+    onMounted(function()
+        connection = workspace.DescendantAdded:Connect(function() end)
+    end)
+    
+    onUnmounted(function()
+        print("Unmounted! Cleaning up...")
+        if connection then
+            connection:Disconnect()
+        end
+    end)
+end
+```
+
+---
+
+**Lifecycle Hook Execution Order:**
+
+```
+Component Creation:
+  1. setup() called
+  2. Lifecycle hooks registered (onBeforeMount, onMounted, etc.)
+  3. onBeforeMount() → all beforeMount callbacks execute
+  4. First render (vnode tree created)
+  5. onMounted() → all mounted callbacks execute
+
+Reactive Updates:
+  1. Reactive dependency changes
+  2. onBeforeUpdate() → all beforeUpdate callbacks execute
+  3. Re-render (vnode tree patched)
+  4. onUpdated() → all updated callbacks execute
+
+Component Destruction:
+  1. Unmount triggered
+  2. onBeforeUnmount() → all beforeUnmount callbacks execute
+  3. onUnmounted() → all unmounted callbacks execute
+  4. Cleanup (effects stopped, connections disconnected)
+```
+
+---
+
+#### Component Context Methods
+
+##### `context.emit(eventName: string, ...args)`
+
+```lua
+context.emit(eventName: string, ...any): ()
+```
+
+Emits an event to parent. Calls `props["on" .. EventName]` handler if it exists.
+
+**Example:**
+```lua
+context.emit("click", "data1", "data2")
+-- Parent's onClick handler receives: "data1", "data2"
+```
+
+---
+
+##### `context.expose(api: { [string]: any })`
+
+```lua
+context.expose(api: { [string]: any }): ()
+```
+
+Exposes a public API from this component that can be accessed via template refs.
+
+**Use cases:**
+- Expose methods for parent to call
+- Provide controlled access to internal state
+- Create imperative handles
+
+**Example:**
+```lua
+-- Child component
+setup = function(props, ctx)
+    local count = ref(0)
+    local increment = function()
+        count.value = count.value + 1
+    end
+    
+    -- Expose public API
+    ctx.expose({
+        increment = increment,
+        getCount = function() return count.value end
+    })
+    
+    return function()
+        return h("TextButton", {
+            Text = tostring(count.value)
+        })
+    end
+end
+
+-- Parent component can access via ref:
+-- local childRef = ref()
+-- childRef.value.increment()  -- Call exposed method
+-- local count = childRef.value.getCount()  -- Call exposed getter
+```
+
+**Notes:**
+- Without `ctx.expose()`, the component instance itself is accessible via ref
+- With `ctx.expose()`, only the exposed API is accessible
+- Useful for encapsulation and creating clean public interfaces
+
+---
+
+##### `context.provide(key: any, value: any)`
+
+```lua
+context.provide(key: any, value: any): ()
+```
+
+Provides a value to descendant components.
+
+---
+
+##### `context.inject(key: any, default?: any): any`
+
+```lua
+context.inject(key: any, default: any?): any
+```
+
+Injects a value from an ancestor. Returns `default` if not found.
+
+---
+
+### Prop Validation
+
+Props are validated against the schema during component instance creation. In Studio mode, validation errors are logged as warnings.
+
+```lua
+function validateProps(schema: PropSchema?, props: table): (boolean, string?)
+```
+
+**Returns:** `(isValid, errorMessage)`
+
+**PropSpec Type:**
+```lua
+type PropSpec = {
+    type: string,       -- Type name: "string", "number", "boolean", "table", etc.
+    required: boolean?, -- Is prop required?
+    default: any?,      -- Default value (can be literal or function)
+    validator: ((value: any) -> boolean)?  -- Custom validation function
+}
+```
+
+**Basic Validation Example:**
+```lua
+props = {
+    title = { 
+        type = "string", 
+        required = true 
+    },
+    count = { 
+        type = "number", 
+        required = false,
+        default = 0  -- Literal default value
+    }
+}
+```
+
+**Default Value Functions:**
+```lua
+props = {
+    items = {
+        type = "table",
+        default = function()
+            return {}  -- New table for each instance
+        end
+    },
+    config = {
+        type = "table",
+        default = function(props)
+            -- Default can access other props
+            return { 
+                name = props.name or "Default",
+                enabled = true 
+            }
+        end
+    }
+}
+```
+
+**Custom Validators:**
+```lua
+props = {
+    count = {
+        type = "number",
+        validator = function(value)
+            return value >= 0 and value <= 100
+        end
+    },
+    status = {
+        type = "string",
+        validator = function(value)
+            local allowed = { "active", "pending", "completed" }
+            return table.find(allowed, value) ~= nil
+        end
+    }
+}
+```
+
+**Validation Behavior:**
+- Type checking: Validates `typeof(value) == spec.type`
+- Required checking: Logs warning if required prop is nil
+- Default application: Applied if prop is nil (defaults run before validation)
+- Custom validation: Runs after type and required checks
+- Errors logged as warnings in Studio (does not throw errors)
+
+---
+
