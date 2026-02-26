@@ -1,6 +1,11 @@
 {
   "generator": "retain_lines",
   "rules": [
+    {
+     "rule": "convert_require",
+     "current": "path",
+     "target": { "name": "roblox", "rojo_sourcemap": "./sourcemap.json", "indexing_style": "property" }
+    },
     "remove_comments",
     "remove_spaces",
     "compute_expression",
