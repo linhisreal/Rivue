@@ -1,6 +1,6 @@
 --!strict
 --!optimize 2
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 local reactivity = require("./reactivity")
@@ -10,6 +10,8 @@ local triggerListChange = reactivity._triggerListChange
 
 local array = {}
 
+-- every helper edits the raw table and fires one triggerListChange at the end
+-- writing through the proxy would trigger once per index instead
 local function rawOf<T>(list: { T }): { T }
 	if reactivity.isReadonly(list) then
 		error("[Rivue] Can't change a readonly array", 3)
@@ -23,6 +25,7 @@ function array.push<T>(list: { T }, ...: T): number
 	for i = 1, select("#", ...) do
 		raw[#raw + 1] = toRaw((select(i, ...)))
 	end
+	-- (raw, first, last, lengthChanged): wakes effects that read index first..last, iterated, or read #list
 	triggerListChange(raw, first, #raw, true)
 	return #raw
 end
@@ -61,7 +64,7 @@ end
 function array.removeWhere<T>(list: { T }, predicate: (item: T, index: number) -> boolean): number
 	local raw = rawOf(list)
 	local count = #raw
-	-- Decided up front, so a predicate that errors leaves the list intact
+	-- decided up front, so a predicate that errors leaves the list untouched
 	local keep = table.create(count)
 	for i = 1, count do
 		local item = raw[i]
@@ -87,6 +90,8 @@ end
 function array.splice<T>(list: { T }, start: number, deleteCount: number?, ...: T): { T }
 	local raw = rawOf(list)
 	local count = #raw
+	-- same rules as JS Array.prototype.splice: -1 is the last item, and start is clamped to 1..#list + 1
+	-- (https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/splice)
 	if start < 0 then
 		start = count + start + 1
 	end
@@ -122,6 +127,7 @@ end
 
 function array.sort<T>(list: { T }, comparator: ((a: T, b: T) -> boolean)?)
 	local raw = rawOf(list)
+	-- sort a copy, so a comparator that errors leaves the list as it was
 	local sorted = table.clone(raw)
 	table.sort(sorted, comparator)
 	table.move(sorted, 1, #sorted, 1, raw)
@@ -138,7 +144,7 @@ function array.clear<T>(list: { T })
 	triggerListChange(raw, 1, count, true)
 end
 
---- table.find doesn't see through proxies, this does
+--- table.find can't see through proxies, but this can
 function array.indexOf<T>(list: { T }, value: T): number?
 	local target = toRaw(value)
 	for i = 1, #list do

@@ -1,9 +1,9 @@
 --!nonstrict
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
--- A modal put together from Teleport, Transition and vClickOutside, with named slots for the title
--- and the content. Rivue.Dialog does the same job out of the box.
+-- a modal put together from Teleport, Transition and vClickOutside, with named slots for the
+-- title and the content (Rivue.Dialog does the same job out of the box)
 --
 --   h(Modal, { open = isOpen.value, onClose = function() isOpen.value = false end }, {
 --       title = function() return h("TextLabel", { Text = "Settings" }) end,
@@ -18,7 +18,7 @@ return Rivue.defineComponent({
 	name = "Modal",
 	props = {
 		open = { type = "boolean", default = false },
-		-- Where to render, usually a ScreenGui with a high DisplayOrder. Defaults to in place.
+		-- where to render, usually a ScreenGui with a high DisplayOrder, and in place by default
 		target = { type = "Instance" },
 	},
 	emits = { "close" },

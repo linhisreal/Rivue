@@ -1,9 +1,9 @@
 --!nonstrict
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
--- A menu built on RivueRouter: a back button, shop tabs as child routes, and a settings screen
--- that asks before the player leaves with unsaved changes.
+-- a menu built on RivueRouter: a back button, shop tabs as child routes, and a settings screen
+-- that asks before the player leaves with unsaved changes
 --
 --   local GameMenu = require(path.to.GameMenu)
 --   local app = Rivue.createApp(GameMenu.App)
@@ -16,8 +16,8 @@ local Rivue = require(ReplicatedStorage:WaitForChild("RivueUI"))
 local Router = require(ReplicatedStorage:WaitForChild("RivueRouter"))
 local h = Rivue.h
 
--- App styles rather than a component's `styles`: the link buttons are rendered by RouterLink, so
--- a class is looked up in RouterLink's styles and then the app's
+-- these live in the app styles, not the component's `styles`, since RouterLink renders the link
+-- buttons and looks a class up in its own styles first, then the app's
 local styles = {
 	screen = { Size = UDim2.fromOffset(360, 300), BackgroundTransparency = 1 },
 	button = { Size = UDim2.fromOffset(160, 36), BackgroundColor3 = Color3.fromRGB(45, 45, 52) },
@@ -64,7 +64,7 @@ local Shop = Rivue.defineComponent({
 	end,
 })
 
--- The saved setting. A real game would keep it in a store and send it to the server
+-- the saved setting, a real game would keep it in a store and send it to the server
 local musicOn = Rivue.ref(true)
 
 local function dialogButton(text: string, onActivated: () -> ())
@@ -81,7 +81,7 @@ local Settings = Rivue.defineComponent({
 			answer:Destroy()
 		end)
 
-		-- However the player tries to leave (Back, B, a link), this waits for their answer
+		-- however the player tries to leave (Back, B, a link), this waits for their answer
 		Router.onBeforeRouteLeave(function()
 			if draft.value == musicOn.value then
 				return true
@@ -143,7 +143,7 @@ local Header = Rivue.defineComponent({
 		local router = Router.useRouter()
 		local route = Router.useRoute()
 		Rivue.useKeybind({ Enum.KeyCode.Escape, Enum.KeyCode.ButtonB }, function()
-			-- The settings guard may wait for the player, so don't hold up the input callback
+			-- the settings guard may wait for the player, so don't hold up the input callback
 			task.spawn(router.back)
 		end, { enabled = router.canGoBack })
 		return {

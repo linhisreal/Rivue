@@ -1,10 +1,11 @@
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 --[[
-	Runs a bundled script (see bundle.luau) in its own global environment and captures what it
-	prints. The prelude replaces task, os, game and the rest inside that environment only, so
-	suites can't leak globals into each other or into Lune.
+	runs a bundled script (see bundle.luau) in its own global environment and captures whatever
+	it prints
+	the prelude swaps out task, os, game and friends inside that environment only, so suites
+	can't leak globals into each other or into Lune
 ]]
 
 local luau = require("@lune/luau")
@@ -24,7 +25,7 @@ local function run(source: string, name: string): RunResult
 		table.insert(output, table.concat(parts, "\t", 1, parts.n))
 	end
 
-	-- Lune adds the standard globals to this table; print and warn stay captured
+	-- Lune adds the standard globals to this table, and print and warn stay captured
 	local env = { print = capture, warn = capture }
 	local ok, err = pcall(function()
 		luau.load(source, { debugName = name, environment = env })()

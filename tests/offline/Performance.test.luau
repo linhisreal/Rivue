@@ -1,8 +1,8 @@
 --!nonstrict
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
--- Offline only: counts engine calls (Instance property reads/writes and method lookups), which
+-- offline only: counts engine calls (Instance property reads/writes and method lookups), which
 -- is what costs the most in Roblox, and fails if a common update gets more expensive
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")

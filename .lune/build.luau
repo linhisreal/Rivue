@@ -1,8 +1,8 @@
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 --[[
-	Builds the distributables into build/.
+	builds everything you'd ship into build/
 
 	lune run build              RivueUI.rbxm, RivueRemote.rbxm, RivueRouter.rbxm, RivueDevTools.rbxm and the dev place
 	lune run build minify       also RivueUI.min.rbxm: comments and whitespace stripped by darklua

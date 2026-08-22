@@ -1,6 +1,6 @@
 --!strict
 --!optimize 2
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 local Types = require("./types")
@@ -20,9 +20,9 @@ type VNode = Types.VNode
 
 local ui = {}
 
---- Shows `fallback` instead of its children when something inside throws, so one broken widget
---- doesn't take the whole screen with it. `fallback` can be a vnode or a function of
---- (message, reset) that returns one; reset() tries the children again
+--- shows `fallback` instead of its children when something inside throws, so one broken widget
+--- doesn't take the whole screen down
+--- `fallback` is a vnode or a function of (message, reset) that returns one; reset() tries the children again
 ui.ErrorBoundary = table.freeze({
 	__is_component = true :: true,
 	__name = "ErrorBoundary",

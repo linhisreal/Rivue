@@ -1,14 +1,14 @@
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 --[[
-	Runs the test suites inside a real Roblox server with Open Cloud's Luau Execution API.
+	runs the test suites inside a real Roblox server, through Open Cloud's Luau Execution API
 
 	ROBLOX_API_KEY=... ROBLOX_UNIVERSE_ID=... ROBLOX_PLACE_ID=... lune run cloud-test
 
-	Builds the dev place, uploads it as a new version of the place, runs every module in
-	ReplicatedStorage.Tests there, prints the logs and exits non-zero if a suite failed. The
-	API key needs Luau Execution Session (write) and Universe Places (write) on that experience.
+	it builds the dev place, uploads it as a new version of the place, runs every module in
+	ReplicatedStorage.Tests there, prints the logs, and exits non-zero if a suite failed
+	the API key needs Luau Execution Session (write) and Universe Places (write) on that experience
 ]]
 
 local fs = require("@lune/fs")
@@ -26,8 +26,8 @@ if not (key and universe and place) then
 	process.exit(1)
 end
 
--- Runs in the place. Scripts in the place don't start on their own, so this requires the suites
--- itself, like dev/client/TestRunner.client.luau does
+-- this runs inside the place, where scripts don't start on their own, so it requires the suites
+-- itself, the same way dev/client/TestRunner.client.luau does
 local RUNNER = [[
 _G.__CLOUD = true
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -113,8 +113,8 @@ local created = call(
 local path = created.path
 print(`Running tests: {path}`)
 
--- A key without the right permission can get a success response for a task that never runs, so
--- the task's own state decides
+-- a key without the right permission can still get a success response for a task that never runs,
+-- so we trust the task's own state instead
 local current
 for _ = 1, 120 do
 	task.wait(3)

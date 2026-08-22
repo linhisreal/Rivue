@@ -1,6 +1,6 @@
 --!strict
 --!optimize 2
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 export type PresetOptions = {
@@ -39,13 +39,15 @@ end
 
 local transitions = {}
 
---- Fades in and out. To fade a panel together with everything inside it, make the panel a
---- CanvasGroup: its GroupTransparency is faded too
+--- fades in and out
+--- to fade a panel with everything inside it, make the panel a CanvasGroup so its GroupTransparency
+--- fades too
+--- (https://create.roblox.com/docs/reference/engine/classes/CanvasGroup)
 function transitions.fade(options: PresetOptions?): { [string]: any }
 	return build(options, 0.2, table.clone(HIDDEN))
 end
 
---- Slides in from a side, fading by default. `direction` is where it moves to when entering
+--- slides in from a side, fading by default, and `direction` is where it moves to when entering
 function transitions.slide(options: PresetOptions?): { [string]: any }
 	local opts: PresetOptions = options or {}
 	local distance: number = opts.distance or 24
@@ -62,8 +64,8 @@ function transitions.slide(options: PresetOptions?): { [string]: any }
 	return build(opts, 0.25, from)
 end
 
---- Grows in from slightly smaller, fading by default. Looks best with AnchorPoint 0.5, 0.5, so it
---- grows from its centre
+--- grows in from slightly smaller, fading by default, and looks best with AnchorPoint 0.5, 0.5
+--- so it grows from its centre
 function transitions.pop(options: PresetOptions?): { [string]: any }
 	local opts: PresetOptions = options or {}
 	local scale: number = opts.scale or 0.9

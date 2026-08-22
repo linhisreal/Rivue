@@ -1,9 +1,9 @@
 --!strict
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
--- Mounts the examples in one ScreenGui.
--- Opt in: set the attribute RivueExamples = true on Workspace before playing.
+-- mounts the examples in one ScreenGui
+-- opt in: set the attribute RivueExamples = true on Workspace before playing
 
 if not workspace:GetAttribute("RivueExamples") then
 	return

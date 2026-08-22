@@ -1,10 +1,10 @@
 --!nonstrict
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
--- A health bar. It reads the Health attribute the server sets, and a spring eases the bar towards
--- it through a binding, so the HUD doesn't re-render every frame. On touch screens and small
--- windows the bar is shorter and sits higher.
+-- a health bar that reads the Health attribute the server sets, with a spring easing the bar
+-- towards it through a binding, so the HUD doesn't re-render every frame
+-- on touch screens and small windows the bar is shorter and sits a little higher
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -32,7 +32,7 @@ return Rivue.defineComponent({
 
 	setup = function(props)
 		local player = (props.player or Players.LocalPlayer) :: Player
-		-- Server code does player:SetAttribute("Health", value)
+		-- the server does player:SetAttribute("Health", value)
 		local health = Rivue.attributeRef(player, "Health", 100)
 		local input = Rivue.useInputType()
 		local viewport = Rivue.useViewportSize()
@@ -44,7 +44,7 @@ return Rivue.defineComponent({
 		return {
 			health = health,
 			ratio = ratio,
-			-- Springs toward the real value, so damage slides instead of jumping
+			-- springs toward the real value, so damage slides down instead of jumping
 			shown = Rivue.useSpring(ratio, { speed = 10 }),
 			compact = Rivue.computed(function()
 				return input.value == "touch" or viewport.value.X < 700

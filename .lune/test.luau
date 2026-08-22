@@ -1,8 +1,8 @@
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 --[[
-	Runs the test suites outside Studio.
+	runs the test suites outside Studio
 
 	lune run test                              every suite
 	lune run test tests/Renderer.test.luau     only these files
@@ -40,7 +40,7 @@ for _, file in suites() do
 	else
 		failed += 1
 		print(string.format("%-40s FAILED", name))
-		-- Failures first: a passing line that mentions "error" mustn't push the real one out of view
+		-- failures first, so a passing line that happens to say "error" can't push the real one out of view
 		local shown = 0
 		for _, patterns in { { "FAIL", "TIMEOUT", "THREAD ERROR" }, { "error" } } do
 			for _, line in result.output do

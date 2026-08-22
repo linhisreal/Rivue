@@ -1,9 +1,9 @@
 --!nonstrict
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
--- VirtualList creates only the rows on screen. Each row is a component, so selecting one
--- re-renders the old and the new selection and nothing else.
+-- VirtualList only creates the rows on screen, and each row is its own component
+-- selecting one re-renders the old and new selection and nothing else
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Rivue = require(ReplicatedStorage:WaitForChild("RivueUI"))
@@ -41,7 +41,7 @@ local ItemRow = Rivue.defineComponent({
 return Rivue.defineComponent({
 	name = "Inventory",
 	props = {
-		-- Plain or reactive array of items
+		-- a plain or reactive array of items
 		items = { type = "table", required = true },
 	},
 
@@ -57,7 +57,7 @@ return Rivue.defineComponent({
 
 	render = function(ctx)
 		return h(Rivue.VirtualList, {
-			-- Undeclared props like Size go to the ScrollingFrame
+			-- undeclared props like Size fall through to the ScrollingFrame
 			Size = UDim2.fromOffset(300, 360),
 			items = ctx.items,
 			itemSize = ROW_HEIGHT,

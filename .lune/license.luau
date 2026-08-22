@@ -1,8 +1,8 @@
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 --[[
-	Copies the root LICENSE.md into every package, as LICENSE.md and LICENSE.txt.
+	copies the root LICENSE.md into every package, as LICENSE.md and LICENSE.txt
 
 	lune run license
 ]]

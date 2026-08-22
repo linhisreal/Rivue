@@ -1,10 +1,10 @@
--- Copyright (c) 2025 linhisreal (ThisisLinh)
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 --[[
-	The license copies that ship with each package, generated from the root LICENSE.md: a
-	LICENSE.md with its image path fixed, and a plain LICENSE.txt that Rojo turns into a
-	StringValue inside every model.
+	the license copies that ship with each package, made from the root LICENSE.md: a LICENSE.md
+	with its image path fixed, and a plain LICENSE.txt that Rojo turns into a StringValue inside
+	every model
 ]]
 
 local fs = require("@lune/fs")
