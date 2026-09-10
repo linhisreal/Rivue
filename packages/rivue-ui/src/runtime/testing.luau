@@ -108,7 +108,7 @@ local function render(component: ComponentDef | VNode, props: { [string]: any }?
 	}
 end
 
---- Clicks a button the way the player would, then waits for the re-render
+--- clicks a button the way the player would, then waits for the re-render
 local function click(inst: Instance)
 	for _, key in CLICK_HANDLERS do
 		if renderer.hasHandler(inst, key) then
@@ -120,9 +120,9 @@ local function click(inst: Instance)
 	error(`[Rivue] {inst:GetFullName()} has no click handler (onClick, onActivated or onMouseButton1Click)`, 2)
 end
 
---- Types into a TextBox and presses Enter, then waits for the re-render
+--- types into a TextBox and presses Enter, then waits for the re-render
 local function typeInto(box: Instance, text: string)
-	assert(box:IsA("TextBox"), "typeInto expects a TextBox")
+	assert(box:IsA("TextBox"), "[Rivue] testing.typeInto() expects a TextBox")
 	local textBox = box :: TextBox
 	textBox.Text = text
 	if renderer.hasHandler(box, "onFocusLost") then

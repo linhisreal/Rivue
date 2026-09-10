@@ -95,7 +95,7 @@ local function createSuspense(): ComponentDef
 					overlay = h("TextLabel", {
 						Name = "SuspenseError",
 						Size = UDim2.fromScale(1, 1),
-						Text = "Error: " .. tostring(failed),
+						Text = `Error: {failed}`,
 						TextColor3 = Color3.fromRGB(255, 100, 100),
 						BackgroundTransparency = 1,
 						TextWrapped = true,
@@ -239,6 +239,8 @@ local function createKeepAlive(): ComponentDef
 					return child
 				end
 
+				-- keys is least recently shown first, so going past max evicts from the front, as in Vue
+				-- (https://vuejs.org/guide/built-ins/keep-alive.html#max-cached-instances)
 				local key: unknown = if child.key ~= nil then child.key else def
 				local cached = cache[key]
 				if cached and cached._instance then
@@ -423,6 +425,7 @@ end
 
 local function canAnimateLayout(layout: Instance): boolean
 	if layout:IsA("UIListLayout") then
+		-- a wrapping list moves rows onto new lines, which layoutTargets can't predict
 		local ok, wraps = pcall(function()
 			return (layout :: any).Wraps
 		end)
@@ -446,6 +449,9 @@ local function layoutTargets(snapshot: MoveSnapshot, order: { unknown }, layout:
 		end
 		return targets
 	end
+	-- a list is predicted by walking the new order from the first row's edge:
+	--   row k starts at  edge + Σ (size + padding) of the rows before it
+	-- a grid just hands each row the slot the row at its new index had
 	local list = layout :: UIListLayout
 	local vertical = list.FillDirection == Enum.FillDirection.Vertical
 	local container = snapshot.container :: GuiObject
@@ -508,6 +514,12 @@ builtins.TransitionGroup = table.freeze({
 			return order, elements
 		end
 
+		-- moves are FLIP animations (https://aerotwist.com/blog/flip-your-animations/), as in Vue's
+		-- TransitionGroup (https://vuejs.org/guide/built-ins/transition-group.html#move-transitions):
+		--   first   here, before the update: where every child is
+		--   last    in onUpdated: where each will end up
+		--   invert  pin each child back where it was
+		--   play    tween it to where it ends up
 		componentModule.onBeforeUpdate(function()
 			if not props.moveInfo then
 				return
@@ -585,6 +597,8 @@ builtins.TransitionGroup = table.freeze({
 			if not moved then
 				return
 			end
+			-- a layout overrides Position every frame, so it's unparented while the tweens run and put back
+			-- by finishMove
 			local move: ActiveMove = { layout = layout, layoutParent = layout.Parent, restore = {}, tweens = {} }
 			active = move
 			layout.Parent = nil
@@ -697,6 +711,8 @@ local virtualList: ComponentDef = {
 			local items = props.items :: { unknown }
 			local gap = props.gap :: number
 			local count = #items
+			-- prefix sums: list[i] is where row i starts and list[count + 1] is the end, so sizes 20, 40, 20
+			-- with gap 4 give 0, 24, 68, 92
 			local list: { number } = table.create(count + 1) :: any
 			local total = 0
 			for i = 1, count do
@@ -708,6 +724,7 @@ local virtualList: ComponentDef = {
 		end)
 
 		local function indexAt(list: { number }, count: number, position: number): number
+			-- binary search for the last row that starts at or before position, O(log n)
 			local low, high = 1, count
 			while low < high do
 				local mid = (low + high + 1) // 2
@@ -745,6 +762,7 @@ local virtualList: ComponentDef = {
 				first = math.max(1, indexAt(variable, count, offset) - overscan)
 				last = math.min(count, indexAt(variable, count, offset + viewport.value) + overscan)
 			else
+				-- fixed-size rows need no table: the first row on screen is floor(scroll / stride)
 				local stride = (props.itemSize :: number) + gap
 				local rowCount = math.ceil(count / columns)
 				total = math.max(0, rowCount * stride - gap)
@@ -767,6 +785,9 @@ local virtualList: ComponentDef = {
 					if variable then
 						offset = variable[i]
 					else
+						-- n columns share the width minus the n - 1 gaps between them, so column c (from 0) gets
+						--   x     = c/n scale + c·gap/n px
+						--   width = 1/n scale - gap·(n - 1)/n px
 						local column = (i - 1) % columns
 						offset = ((i - 1) // columns) * ((props.itemSize :: number) + gap)
 						cross = UDim.new(column / columns, column * gap / columns)
@@ -801,8 +822,8 @@ local virtualList: ComponentDef = {
 }
 builtins.VirtualList = table.freeze(virtualList)
 
---- Where to put the camera so a box of this size fills the view: on a sphere around its centre,
---- turned angle degrees around and pitch degrees up
+--- where to put the camera so a box this size fills the view: on a sphere around its centre,
+--- turned `angle` degrees around and `pitch` degrees up
 local function viewportCamera(
 	center: Vector3,
 	size: Vector3,
@@ -811,9 +832,13 @@ local function viewportCamera(
 	pitch: number,
 	distance: number
 ): (Vector3, Vector3)
+	-- the box's bounding sphere has half its diagonal as radius, and at r / tan(fov / 2) that sphere
+	-- spans the camera's vertical field of view (r / sin(fov / 2) would keep all of it in view, a
+	-- looser fit)
 	local radius = size.Magnitude / 2
 	local away = radius / math.tan(math.rad(fieldOfView) / 2) * distance
 	local yaw, tilt = math.rad(angle), math.rad(pitch)
+	-- spherical to Cartesian with Y up (https://en.wikipedia.org/wiki/Spherical_coordinate_system)
 	local direction = Vector3.new(math.sin(yaw) * math.cos(tilt), math.sin(tilt), math.cos(yaw) * math.cos(tilt))
 	return center + direction * away, center
 end
@@ -908,6 +933,8 @@ function builtins.defineAsyncComponent(loader: () -> ComponentDef, opts: AsyncCo
 		if resolved then
 			return true, resolved
 		end
+		-- a caller arriving mid-load waits for that result instead of calling the loader again;
+		-- a retry passes `fresh` and starts a new load
 		if waiting and not fresh then
 			table.insert(waiting, coroutine.running())
 			return coroutine.yield()

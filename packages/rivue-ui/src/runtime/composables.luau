@@ -15,9 +15,9 @@ type ComputedRef<T> = Types.ComputedRef<T>
 type SetupContext = Types.SetupContext
 
 export type ModelOptions = {
-	--- Prop holding the value (default "modelValue")
+	--- the prop holding the value ("modelValue" by default)
 	name: string?,
-	--- Event emitted on write (default "update:<name>")
+	--- the event emitted on write ("update:<name>" by default)
 	event: string?,
 }
 
@@ -26,7 +26,7 @@ local composables = {}
 function composables.useAttrs(): Props
 	local instance = componentModule.getCurrentInstance()
 	if not instance then
-		error("useAttrs() must be called during setup()", 2)
+		error("[Rivue] useAttrs() must be called in setup()", 2)
 	end
 	return instance.attrs
 end
@@ -34,7 +34,7 @@ end
 function composables.useSlots(): { Child }
 	local instance = componentModule.getCurrentInstance()
 	if not instance then
-		error("useSlots() must be called during setup()", 2)
+		error("[Rivue] useSlots() must be called in setup()", 2)
 	end
 	return instance.slots
 end
@@ -96,12 +96,12 @@ function composables.useStyles<Theme, Styles>(styleFactory: (theme: Theme) -> St
 end
 
 export type AsyncOptions<T> = {
-	--- Run once straight away (default true), with `args`
+	--- run once straight away with `args` (on by default)
 	immediate: boolean?,
 	args: { any }?,
-	--- `data` before the first result
+	--- what `data` holds before the first result arrives
 	initial: T?,
-	--- Hold a surrounding Suspense on its fallback while loading (default true)
+	--- hold a surrounding Suspense on its fallback while loading (on by default)
 	suspense: boolean?,
 	--- Don't warn in Studio when `fn` errors
 	silent: boolean?,
