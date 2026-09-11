@@ -37,18 +37,19 @@ function utils.debounce<A...>(fn: (A...) -> (), ms: number): (A...) -> Debounced
 	end
 	local handle: DebouncedHandle = table.freeze({ cancel = cancel }) :: any
 
+	-- each call restarts the timer, so only the last call of a burst runs, delayMs after it
 	return function(...: A...): DebouncedHandle
 		local args = pack(...)
 		cancel()
 		timer = task.delay(delayMs / 1000, function()
 			timer = nil
-			pcall(fn :: (...any) -> (), table.unpack(args, 1, args.n))
+			debugModule.safeCall("debounced function", fn :: (...any) -> (), table.unpack(args, 1, args.n))
 		end)
 		return handle
 	end
 end
 
---- Runs at most once per interval, the last call in an interval runs at its end
+--- runs at most once per interval, and the last call in an interval runs at its end
 function utils.throttle<A...>(fn: (A...) -> (), ms: number): (A...) -> ()
 	local intervalMs = toMilliseconds(ms)
 	local last = -math.huge
@@ -58,9 +59,11 @@ function utils.throttle<A...>(fn: (A...) -> (), ms: number): (A...) -> ()
 		local now = os.clock() * 1000
 		if now - last >= intervalMs then
 			last = now
-			pcall(fn, ...)
+			debugModule.safeCall("throttled function", fn, ...)
 			return
 		end
+		-- with a 100 ms interval, calls at 0, 30 and 60 ms run fn at 0 and again at 100 with the
+		-- arguments from 60
 		pendingArgs = pack(...)
 		if not scheduled then
 			scheduled = true
@@ -70,7 +73,7 @@ function utils.throttle<A...>(fn: (A...) -> (), ms: number): (A...) -> ()
 				local args = pendingArgs
 				pendingArgs = nil
 				if args then
-					pcall(fn :: (...any) -> (), table.unpack(args, 1, args.n))
+					debugModule.safeCall("throttled function", fn :: (...any) -> (), table.unpack(args, 1, args.n))
 				end
 			end)
 		end
@@ -83,17 +86,17 @@ end
 
 function utils.nextFrame(fn: () -> ()): ()
 	RunService.Heartbeat:Once(function()
-		pcall(fn)
+		debugModule.safeCall("nextFrame callback", fn)
 	end)
 end
 
 function utils.useRaf(fn: (dt: number) -> ()): RafHandle
 	if debugModule.enabled then
-		debugModule.log("Utils", "Starting RenderStepped RAF")
+		debugModule.log("Utils", "Starting PreRender RAF")
 	end
-	local signal = if RunService:IsClient() then RunService.RenderStepped else RunService.Heartbeat
+	local signal = if RunService:IsClient() then RunService.PreRender else RunService.Heartbeat
 	local conn: RBXScriptConnection? = signal:Connect(function(dt: number)
-		pcall(fn, dt)
+		debugModule.safeCall("useRaf callback", fn, dt)
 	end)
 	return {
 		stop = function()
@@ -105,8 +108,10 @@ function utils.useRaf(fn: (dt: number) -> ()): RafHandle
 	}
 end
 
---- Returns "" if filtering fails, so unfiltered text is never shown
+--- returns "" if filtering fails, so unfiltered text is never shown
 function utils.filterForClient(player: Player, str: string): string
+	-- text one player wrote and others see must go through filtering first
+	-- (https://create.roblox.com/docs/ui/text-filtering); both calls yield and can fail
 	local ok, result =
 		pcall(TextService.FilterStringAsync, TextService, str, player.UserId, Enum.TextFilterContext.PrivateChat)
 	if not ok then
@@ -136,7 +141,7 @@ local profiler: Profiler = {
 }
 utils.profiler = profiler
 
---- ipairs() skips proxies, this iterates a reactive array and tracks it
+--- ipairs() skips proxies, so this iterates a reactive array and tracks it
 function utils.iterArray<T>(array: { T }): () -> (number?, T?)
 	local i = 0
 	return function(): (number?, T?)
