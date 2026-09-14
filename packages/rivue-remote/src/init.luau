@@ -9,7 +9,7 @@ export type RemoteRequest = {
 	id: number?,
 }
 
---- `data` comes from the network, check its type before use
+--- `data` comes straight from the network, so check its type before you use it
 export type RemoteResponse = {
 	id: number,
 	ok: boolean,
@@ -66,8 +66,8 @@ local function stopWithScope(connection: { Disconnect: (any) -> () })
 	end
 end
 
-local CLIENT_WAIT_TIMEOUT = 5
-local MAX_ACTION_LENGTH = 100
+const CLIENT_WAIT_TIMEOUT = 5
+const MAX_ACTION_LENGTH = 100
 
 local function findOrCreate(parent: Instance, className: string, name: string): Instance
 	local existing = parent:FindFirstChild(name)
@@ -117,7 +117,7 @@ local settings = {
 	maxConcurrentRequests = 10,
 }
 
---- Call it with the same values on the server and the client, from a shared module
+--- call it with the same values on the server and the client, from a shared module
 function Remote.configure(config: Config)
 	local known = settings :: { [string]: number }
 	for key, value in config :: any do
@@ -127,7 +127,7 @@ function Remote.configure(config: Config)
 	end
 end
 
-local SAFE_DATATYPES: { [string]: boolean } = table.freeze({
+const SAFE_DATATYPES: { [string]: boolean } = table.freeze({
 	Vector2 = true,
 	Vector3 = true,
 	CFrame = true,
@@ -146,7 +146,7 @@ local function isFinite(n: number): boolean
 	return n == n and n ~= math.huge and n ~= -math.huge
 end
 
--- Datatypes are userdata, so NaN inside a Vector3 or CFrame would skip the number check
+-- datatypes are userdata, so NaN hiding inside a Vector3 or CFrame would slip past the number check
 local function finiteComponents(value: any, kind: string): boolean
 	local parts: { number }
 	if kind == "Vector2" then
@@ -228,8 +228,8 @@ local function validatePayload(payload: unknown): (boolean, string?, number)
 	return true, nil, size
 end
 
-local STATE_SYNC = "__rivueStateSync"
-local STATE_EVENT = "__rivueState"
+const STATE_SYNC = "__rivueStateSync"
+const STATE_EVENT = "__rivueState"
 
 local function devtools(): any
 	local found = findRivue()
@@ -288,7 +288,7 @@ local function listenForResponses()
 	end)
 end
 
---- Returns the response data, unchecked: refine it before use
+--- returns the response data unchecked, so refine it before use
 function Remote.request(actionName: string, payload: unknown, timeout: number?): (unknown?, string?)
 	local outgoingErr = checkOutgoing(actionName, payload)
 	if outgoingErr then
@@ -351,7 +351,7 @@ function Remote.request(actionName: string, payload: unknown, timeout: number?):
 	end
 end
 
---- Returns the reason when the payload can't be sent
+--- returns the reason when the payload can't be sent
 function Remote.fire(actionName: string, payload: unknown): string?
 	local outgoingErr = checkOutgoing(actionName, payload)
 	if outgoingErr then
@@ -504,8 +504,8 @@ local function checkSend(fnName: string, name: unknown, payload: unknown): strin
 	return nil
 end
 
---- Sent at the end of the frame, with the frame's other sends. Returns the reason when the payload
---- can't be sent
+--- sent at the end of the frame along with the frame's other sends, and returns the reason when
+--- the payload can't be sent
 function Remote.send(player: Player, name: string, payload: unknown, options: SendOptions?): string?
 	local err = checkSend("send", name, payload)
 	if err then
@@ -545,11 +545,11 @@ export type HandleOptions = {
 	allow: ((player: Player) -> boolean)?,
 }
 
---- Return false to reject the request with "rejected"
+--- return false to reject the request with "rejected"
 export type Middleware = (player: Player, action: string, payload: unknown) -> boolean?
 
-local DEFAULT_MAX_PER_SECOND = 30
-local WARN_INTERVAL = 10
+const DEFAULT_MAX_PER_SECOND = 30
+const WARN_INTERVAL = 10
 
 type Bucket = { tokens: number, last: number }
 
@@ -572,7 +572,7 @@ local traps: { [string]: true } = {}
 local suspicionListeners: { (player: Player, reason: string, count: number) -> () } = {}
 local suspicions: { [Player]: { [string]: { count: number, last: number } } } = {}
 
--- At most one call per player and reason a second, so a flood can't flood the listeners
+-- at most one call per player and reason every second, so a flood can't flood the listeners too
 local function suspect(player: Player, reason: string)
 	if #suspicionListeners == 0 then
 		return
@@ -664,7 +664,7 @@ local function processRequest(player: Player, req: unknown): RemoteResponse?
 		return if type(id) == "number" then { id = id :: any, ok = ok, data = data, error = err } else nil
 	end
 
-	-- Refusals are capped too, or a client could make the server reply as fast as it sends
+	-- refusals are capped as well, or a client could make the server reply as fast as it sends
 	local function refuseQuietly(err: string): RemoteResponse?
 		return if take(player, REFUSALS, DEFAULT_MAX_PER_SECOND, 1) then reply(false, nil, err) else nil
 	end
@@ -681,7 +681,7 @@ local function processRequest(player: Player, req: unknown): RemoteResponse?
 		return refuseQuietly(err)
 	end
 
-	-- Totalled across actions, or spam could be spread over all of them
+	-- totalled across actions, or spam could just be spread over all of them
 	local total = settings.maxRequestsPerSecond
 	if total > 0 and not take(player, ALL_REQUESTS, total, 1) then
 		suspect(player, "rate_limited")
@@ -693,7 +693,7 @@ local function processRequest(player: Player, req: unknown): RemoteResponse?
 		return refuse("rate_limited")
 	end
 
-	-- Before the payload is scanned, so refused players cost as little as possible
+	-- checked before the payload is scanned, so refused players cost as little as possible
 	local allow = allows[action]
 	if allow then
 		local ran, allowed = pcall(allow, player)
@@ -739,7 +739,7 @@ local function processRequest(player: Player, req: unknown): RemoteResponse?
 	if running and running[player] then
 		return refuse("busy")
 	end
-	-- Handlers can yield, so without a cap one player could keep hundreds waiting on DataStores
+	-- handlers can yield, so without a cap one player could keep hundreds waiting on DataStores
 	local concurrent = inFlight[player] or 0
 	local maxConcurrent = settings.maxConcurrentRequests
 	if maxConcurrent > 0 and concurrent >= maxConcurrent then
@@ -767,7 +767,7 @@ local function processRequest(player: Player, req: unknown): RemoteResponse?
 		entry.maxTime = elapsed
 	end
 	if not ok then
-		-- The client only learns that it failed, the error stays in the server log
+		-- the client only learns that it failed, and the actual error stays in the server log
 		warnThrottled(`handler:{action}`, `[RivueRemote] Remote handler '{action}' failed: {result}`)
 		entry.failed += 1
 		return reply(false, nil, "handler_error")
@@ -775,7 +775,7 @@ local function processRequest(player: Player, req: unknown): RemoteResponse?
 	return reply(true, result)
 end
 
---- Handler time includes any yields, such as DataStore calls
+--- handler time includes any yields, like DataStore calls
 function Remote.stats(): { [string]: ActionStats }
 	local copy = {}
 	for action, entry in stats do
@@ -800,7 +800,7 @@ function Remote.setupServer(): ()
 		return
 	end
 	listening = true
-	-- Fires to a remote with no server listener are queued, so exploiters could fill the queue
+	-- fires to a remote with no server listener get queued, so exploiters could fill that queue up
 	getResponseEvent().OnServerEvent:Connect(ignore)
 	getEventsEvent().OnServerEvent:Connect(ignore)
 	getUnreliableEvent().OnServerEvent:Connect(ignore)
@@ -969,12 +969,12 @@ compile = function(spec: any): Validator
 	error(`[RivueRemote] Schemas are made of strings, tables and functions, got {kind}`)
 end
 
---- Builds a `check` function: `Remote.schema({ id = "string 1..32", amount = "integer 1..99" })`
+--- builds a `check` function: `Remote.schema({ id = "string 1..32", amount = "integer 1..99" })`
 function Remote.schema(spec: any): (payload: unknown) -> boolean
 	return compile(spec)
 end
 
---- A fake action the game never calls; anyone who calls it is reported as "trap"
+--- a fake action the game never calls, so anyone who calls it gets reported as "trap"
 function Remote.trap(actionName: string)
 	assert(RunService:IsServer(), "[RivueRemote] Remote.trap() runs on the server")
 	assertNotReserved(actionName)
@@ -983,13 +983,13 @@ function Remote.trap(actionName: string)
 	listen()
 end
 
---- Called with the player, a reason and how many times it happened since the last call
+--- called with the player, a reason, and how many times it happened since the last call
 function Remote.onSuspicious(listener: (player: Player, reason: string, count: number) -> ()): () -> ()
 	assert(RunService:IsServer(), "[RivueRemote] Remote.onSuspicious() runs on the server")
 	return addWithRemover(suspicionListeners, listener)
 end
 
---- Runs before every handler, after the rate limit and payload checks. Returns a remover
+--- runs before every handler, after the rate limit and payload checks, and returns a remover
 function Remote.use(middleware: Middleware): () -> ()
 	assert(RunService:IsServer(), "[RivueRemote] Remote.use() runs on the server")
 	return addWithRemover(middlewares, middleware)
@@ -1002,7 +1002,7 @@ export type Action<Req, Res> = {
 	handle: (handler: (player: Player, payload: Req) -> Res, opts: HandleOptions?) -> (),
 }
 
---- One action shared by client and server, so both sides agree on its types:
+--- one action shared by client and server, so both sides agree on its types:
 --- `local Buy: Remote.Action<{ id: string }, boolean> = Remote.action("shop:buy")`
 function Remote.action<Req, Res>(name: string): Action<Req, Res>
 	return table.freeze({

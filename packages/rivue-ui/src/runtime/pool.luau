@@ -66,10 +66,13 @@ type PoolType = {
 local debugModule = require("./debug")
 
 local DEFAULT_CONFIG: PoolConfig = {
+	-- per class; a release past it destroys the instance instead
 	maxPoolSize = 50,
+	-- across every class, checked against pooledCount
 	maxTotalSize = 500,
 	enableMetrics = true,
 	enableDebug = false,
+	-- seconds a released instance may sit unused; nil keeps it forever
 	defaultTTL = nil,
 	enableAutoWarmup = false,
 }
@@ -77,6 +80,8 @@ local DEFAULT_CONFIG: PoolConfig = {
 local Pool: PoolType = {} :: any
 Pool.store = {} :: PoolStore
 
+-- sum of #list over Pool.store, kept by hand so release doesn't walk every class
+-- clear and restoreSnapshot replace whole lists, so they recount instead
 local pooledCount = 0
 
 local function recountPooled(): ()
@@ -97,11 +102,14 @@ Pool.metrics = {
 }
 Pool.customResetHandlers = {}
 Pool.eventHooks = {}
+-- weak keys, so an instance destroyed outside the pool doesn't stay alive through its metadata
 Pool.instanceMetadata = setmetatable({}, { __mode = "k" }) :: any
 Pool._debugMode = false
 Pool._typeCheckCache = {}
 
 local function getTypeInfo(className: string): { isGuiObject: boolean, isText: boolean, isImage: boolean }
+	-- IsA needs an instance, so we build one probe per class and keep the answers
+	-- a class Instance.new rejects gets all false and is never reset as a GuiObject
 	if not Pool._typeCheckCache[className] then
 		local success, testInst = pcall(function()
 			return Instance.new(className)
@@ -125,6 +133,7 @@ local function getTypeInfo(className: string): { isGuiObject: boolean, isText: b
 end
 
 local function isInstanceValid(inst: Instance): boolean
+	-- Destroy() locks Parent, so setting it throws for exactly the destroyed ones
 	local ok = pcall(function()
 		inst.Parent = nil
 	end)
@@ -180,6 +189,8 @@ local function evictStaleInstances(className: string): ()
 	end
 end
 
+-- one fresh instance per class, read for its default property values
+-- false = Instance.new failed for that class, so there's nothing to copy from
 local defaultTemplates: { [string]: Instance | false } = {}
 
 local function restoreTouchedProps(inst: Instance, touched: { [string]: boolean }): ()
@@ -206,7 +217,9 @@ local function restoreTouchedProps(inst: Instance, touched: { [string]: boolean 
 	end
 end
 
-local GUI_RESET: { [string]: boolean } = {
+-- properties a pooled GuiObject always gets back to default, even when the renderer didn't track them
+-- a stale LayoutOrder or Visible = false would leak into the next component that acquires it
+const GUI_RESET: { [string]: boolean } = {
 	LayoutOrder = true,
 	Visible = true,
 	Size = true,
@@ -232,6 +245,7 @@ local function resetInstance(inst: Instance, touched: { [string]: boolean }?): (
 		restoreTouchedProps(inst, touched)
 	end
 
+	-- a custom handler replaces the whole default reset below, children and attributes included
 	local handler = Pool.customResetHandlers[inst.ClassName]
 	if handler then
 		debugModule.safeCall("pool reset handler", handler, inst)
@@ -297,6 +311,8 @@ function Pool.acquire(className: string): Instance
 
 	if #list > 0 then
 		local attempts = 0
+		-- table.remove pops the last entry, so the most recently released instance is reused first (LIFO)
+		-- something outside the pool may have destroyed a pooled instance; give up after 3 dead ones and create a new one
 		while #list > 0 and attempts < 3 do
 			inst = table.remove(list) :: Instance
 			pooledCount -= 1
@@ -397,6 +413,7 @@ function Pool.release(inst: Instance, touched: { [string]: boolean }?): ()
 	local shouldPool = true
 	local evictionReason = ""
 
+	-- full pool: destroy rather than grow, the reason goes to onEvict
 	if Pool.config.maxPoolSize and #list >= Pool.config.maxPoolSize then
 		shouldPool = false
 		evictionReason = "MAX_POOL_SIZE"
@@ -507,7 +524,7 @@ function Pool.clear(className: string?): ()
 	end
 end
 
-local CONFIG_KEYS: { [string]: boolean } = {
+const CONFIG_KEYS: { [string]: boolean } = {
 	maxPoolSize = true,
 	maxTotalSize = true,
 	enableMetrics = true,
@@ -649,12 +666,52 @@ function Pool.createSnapshot(): { [string]: { Instance } }
 end
 
 function Pool.restoreSnapshot(snapshot: { [string]: { Instance } }): ()
-	Pool.clear()
+	-- a snapshot usually comes from this same pool, so Pool.clear() would destroy the instances we restore
+	local restoring: { [Instance]: boolean } = {}
+	for _, list in snapshot do
+		for _, inst in list do
+			restoring[inst] = true
+		end
+	end
+
+	local destroyed = 0
+	for className, list in Pool.store do
+		for _, inst in list do
+			if not restoring[inst] then
+				Pool.instanceMetadata[inst] = nil
+				pcall(function()
+					inst:Destroy()
+				end)
+				destroyed += 1
+			end
+		end
+		Pool.store[className] = {}
+	end
 
 	for className, list in snapshot do
-		Pool.store[className] = table.clone(list)
+		local idle: { Instance } = {}
+		for _, inst in list do
+			-- acquired since the snapshot: a component owns it now, and pooling it again would hand it out twice
+			local metadata = Pool.instanceMetadata[inst]
+			if metadata and metadata.releasedAt == nil then
+				continue
+			end
+			-- destroyed outside the pool since the snapshot
+			if isInstanceValid(inst) then
+				table.insert(idle, inst)
+			end
+		end
+		Pool.store[className] = idle
 	end
 	recountPooled()
+
+	if Pool.config.enableMetrics then
+		Pool.metrics.destroyed += destroyed
+	end
+	local onClear = Pool.eventHooks.onClear
+	if onClear then
+		debugModule.safeCall("pool onClear", onClear, destroyed)
+	end
 
 	if Pool._debugMode then
 		local totalInstances = 0
@@ -680,7 +737,7 @@ function Pool.setResetHandler(className: string, handler: ResetHandler): ()
 	end
 end
 
---- hookName: onAcquire, onRelease, onClear or onEvict
+--- hookName is onAcquire, onRelease, onClear or onEvict
 function Pool.setEventHook(hookName: string, handler: (...any) -> ()): ()
 	if hookName == "onAcquire" or hookName == "onRelease" or hookName == "onClear" or hookName == "onEvict" then
 		(Pool.eventHooks :: any)[hookName] = handler

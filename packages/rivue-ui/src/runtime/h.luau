@@ -17,7 +17,7 @@ local utils = require("./utils")
 local componentModule = require("./component")
 local directives = require("./directives")
 
-local IS_STUDIO = RunService:IsStudio()
+const IS_STUDIO = RunService:IsStudio()
 
 local warnedMissingKey = false
 
@@ -29,8 +29,8 @@ local function isNestedList(child: unknown): boolean
 	return type(child) == "table" and (child :: { [unknown]: unknown }).type == nil
 end
 
---- Copies a children list. A nested list ({ header, hFor(...), footer }) becomes a Fragment,
---- so its keyed diff stays separate and its siblings keep their positions.
+--- copies a children list, and a nested list ({ header, hFor(...), footer }) becomes a Fragment,
+--- so its keyed diff stays separate and its siblings keep their positions
 local function copyChildren(list: { [number]: unknown }): { Child }
 	local out = table.clone(list) :: { [number]: unknown }
 	for i = 1, table.maxn(out) do
@@ -290,7 +290,7 @@ local function h(type_: VNodeType, propsIn: Props?, children: Types.Children?): 
 	}
 end
 
---- Later tables win, except event handlers (both run), directives and styles (combined)
+--- later tables win, except event handlers (both run), directives and styles (combined)
 local function mergeProps(...: Props?): Props
 	local out: Props = {}
 	for i = 1, select("#", ...) do

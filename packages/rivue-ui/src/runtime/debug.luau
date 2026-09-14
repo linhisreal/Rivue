@@ -15,12 +15,12 @@ type PrettyPrintOptions = {
 	unwrapProxies: boolean?,
 }
 
--- Set by main, requiring reactivity here would be circular
+-- set by main, since requiring reactivity here would be circular
 debug._toRaw = nil :: ((unknown) -> unknown)?
 
 debug.enabled = false
 
-local IS_STUDIO = RunService:IsStudio()
+const IS_STUDIO = RunService:IsStudio()
 
 function debug.log(component: string, message: string, data: unknown?)
 	if not debug.enabled then

@@ -23,12 +23,12 @@ local microQueueSet: { [() -> ()]: true } = {}
 local microScheduled: boolean = false
 local isFlushingMicro: boolean = false
 local reentrancyDepth = 0
-local MAX_REENTRANCY_DEPTH = 100
+const MAX_REENTRANCY_DEPTH = 100
 
 local NOOP_HANDLE: JobHandle = table.freeze({ cancel = function() end }) :: any
 
 -- Roblox silently drops a task.defer nested over 80 deep, so past 60 we wait for Heartbeat
-local MAX_DEFER_DEPTH = 60
+const MAX_DEFER_DEPTH = 60
 local deferDepth = 0
 local overflow: { thread | () -> () } = {}
 
@@ -241,8 +241,8 @@ local function flushUpdates(): ()
 	end
 end
 
---- Queues a component re-render. Updates are batched and run parents first, so a child
---- re-rendered by its parent this flush doesn't render twice.
+--- queues a component re-render, and updates are batched and run parents first, so a child
+--- re-rendered by its parent this flush doesn't render twice
 function scheduler.queueUpdate(job: UpdateJob): ()
 	if updateQueued[job] then
 		return

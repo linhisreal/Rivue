@@ -35,7 +35,7 @@ local debugModule = require("./debug")
 local utils = require("./utils")
 local RunService = game:GetService("RunService")
 
-local IS_STUDIO = RunService:IsStudio()
+const IS_STUDIO = RunService:IsStudio()
 
 local function weakKeyed(): any
 	return setmetatable({}, { __mode = "k" }) :: any
@@ -45,12 +45,12 @@ local depMap: { [unknown]: { [unknown]: Dep } } = weakKeyed()
 local effectStack: { Effect } = {}
 local activeEffect: Effect? = nil
 
-local ITERATE_KEY = newproxy(false)
-local LENGTH_KEY = "__len"
-local REF_VALUE_KEY = "value"
-local COMPUTED_KEY = "computed"
+const ITERATE_KEY = newproxy(false)
+const LENGTH_KEY = "__len"
+const REF_VALUE_KEY = "value"
+const COMPUTED_KEY = "computed"
 
--- NaN ~= NaN in Luau, so compare like Object.is
+-- NaN ~= NaN in Luau, so compare the way Object.is does
 local function hasChanged(a: unknown, b: unknown): boolean
 	return a ~= b and (a == a or b == b)
 end
@@ -58,7 +58,7 @@ end
 local scopeStack: { EffectScope } = {}
 local activeScope: EffectScope? = nil
 
---- Returns fn's result, or nil if the scope is inactive or fn errored
+--- returns fn's result, or nil if the scope is inactive or fn errored
 local function scopeRun(self: EffectScope, fn: () -> unknown): unknown
 	if not self.active then
 		debugModule.log("Reactivity", "Cannot run() on inactive effect scope")
@@ -105,7 +105,7 @@ local function scopeStop(self: EffectScope)
 	table.clear(self.scopes)
 end
 
---- A detached scope isn't stopped with its parent scope
+--- a detached scope isn't stopped along with its parent scope
 local function effectScope(detached: boolean?): EffectScope
 	local scope: EffectScope = {
 		active = true,
@@ -340,7 +340,7 @@ local function track(target: unknown, key: unknown)
 	end
 end
 
--- In Immediate signal mode, handlers fired by engine calls here would become render deps
+-- in Immediate signal mode, handlers fired by engine calls here would turn into render deps
 local function untracked(fn: () -> ())
 	local prev = activeEffect
 	activeEffect = nil
@@ -416,7 +416,7 @@ local shallowProxyCache: { [RawTable]: RawTable } = weakKeyed()
 local readonlyCache: { [RawTable]: RawTable } = weakKeyed()
 local shallowReadonlyCache: { [RawTable]: RawTable } = weakKeyed()
 
---- Nested tables become reactive when they're read
+--- nested tables become reactive the first time they're read
 local function reactive<T>(target: T): T
 	assert(type(target) == "table", "[Rivue] reactive() expects a table")
 	local tbl: RawTable = target :: any
@@ -454,7 +454,7 @@ local function reactive<T>(target: T): T
 			triggerSet(tbl, k, old, v)
 		end
 	end
-	-- Luau has no __pairs: loop with `for k, v in proxy do`
+	-- Luau has no __pairs, so loop with `for k, v in proxy do`
 	function mt.__iter(_: RawTable)
 		track(tbl, ITERATE_KEY)
 		return function(_: RawTable, k: unknown): (unknown, unknown)
@@ -593,7 +593,7 @@ local function unref<T>(r: MaybeRef<T>): T
 	return if isRef(r) then (r :: Ref<T>).value else r :: T
 end
 
-local PROTECTED_COMPUTED_DEPTH = 16
+const PROTECTED_COMPUTED_DEPTH = 16
 local computedDepth = 0
 
 local function computed<T>(getterOrOptions: ((previous: T?) -> T) | WritableComputedOptions<T>): ComputedRef<T>
@@ -637,7 +637,7 @@ local function computed<T>(getterOrOptions: ((previous: T?) -> T) | WritableComp
 		local depth = #effectStack
 		effectStack[depth + 1] = runner
 		activeEffect = runner
-		-- Luau allows about 200 nested C calls, so deeper levels skip the pcall
+		-- Luau only allows about 200 nested C calls, so deeper levels skip the pcall
 		if computedDepth >= PROTECTED_COMPUTED_DEPTH then
 			value = getter(value)
 			effectStack[depth + 1] = nil
@@ -1145,7 +1145,7 @@ local function toValue<T>(source: MaybeRef<T> | () -> T): T
 	return unref(source :: MaybeRef<T>)
 end
 
---- For when you change what a shallowRef holds without replacing .value
+--- for when you change what a shallowRef holds without replacing .value
 local function triggerRef<T>(refObj: Ref<T>)
 	if not isRef(refObj) then
 		if IS_STUDIO then

@@ -2,7 +2,7 @@
 -- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
--- Opt in: set the attribute RivueStressTest = true on Workspace before playing.
+-- opt in: set the attribute RivueStressTest = true on Workspace before playing
 
 if not workspace:GetAttribute("RivueStressTest") then
 	return
@@ -15,8 +15,8 @@ local Demo = ReplicatedStorage:WaitForChild("Demo")
 local App = require(Demo:WaitForChild("App"))
 local styles = require(Demo:WaitForChild("styles"))
 
-local RUNS = 300
-local UI_CLASSES = {
+const RUNS = 300
+const UI_CLASSES = {
 	Frame = true,
 	TextLabel = true,
 	TextButton = true,

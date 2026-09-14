@@ -29,7 +29,7 @@ export type SpringOptions = {
 	damping: number?,
 }
 
---- A ref synced with an Instance attribute. Outside a component, call `_cleanup()` to disconnect.
+--- a ref synced with an Instance attribute (outside a component, call `_cleanup()` to disconnect)
 export type AttributeRef<T> = Types.Ref<T> & { _cleanup: (() -> ())? }
 
 local function attributeRef<T>(
@@ -104,7 +104,7 @@ local function attributeRef<T>(
 	return r
 end
 
---- onAdded may return a cleanup, which runs when the tag is removed
+--- onAdded can return a cleanup, which runs when the tag is removed
 local function useTag(tagName: string, onAdded: (instance: Instance) -> (() -> ())?): ()
 	if not onAdded then
 		return
@@ -303,8 +303,8 @@ local function loadTranslator(target: Ref<Translator?>)
 	end)
 end
 
---- A function that translates a key from the game's localization table. Text using it updates when
---- the translations load and when the player changes language. Missing keys return the key
+--- a function that translates a key from the game's localization table, so text using it updates
+--- when the translations load and when the player switches language (missing keys return the key)
 local function useTranslator(): (key: string, args: { [string]: any }?) -> string
 	local current = translator
 	if not current then
@@ -421,7 +421,7 @@ end
 
 export type Device = "phone" | "tablet" | "desktop" | "console"
 
-local PHONE_SHORT_SIDE = 500
+const PHONE_SHORT_SIDE = 500
 
 local device: Ref<Device>? = nil
 
@@ -434,8 +434,8 @@ local function deviceFor(size: Vector2): Device
 	return "desktop"
 end
 
---- The kind of device the game runs on. Shared by every caller and never stopped, so it's safe to
---- read in render, which is what responsive style classes do
+--- the kind of device the game runs on, shared by every caller and never stopped, so it's safe
+--- to read in render, which is exactly what responsive style classes do
 local function useDevice(): Ref<Device>
 	local existing = device
 	if existing then
@@ -452,7 +452,7 @@ local function useDevice(): Ref<Device>
 	return created
 end
 
---- Returns nil for types that don't say anything (Focus, TextInput, ...)
+--- returns nil for input types that don't tell us anything (Focus, TextInput, ...)
 local function classifyInput(t: Enum.UserInputType): InputType?
 	if t == Enum.UserInputType.Touch then
 		return "touch"
@@ -543,8 +543,8 @@ export type GamepadFocusOptions = {
 	restore: boolean?,
 }
 
---- Selects `target` (usually a template ref) for gamepad navigation: when the component mounts,
---- and when the player switches to a gamepad with nothing selected. Without this, a gamepad
+--- selects `target` (usually a template ref) for gamepad navigation when the component mounts,
+--- and when the player switches to a gamepad with nothing selected, since otherwise a gamepad
 --- player opening a menu has to press the select button before anything responds
 local function useGamepadFocus(target: Ref<any>, options: GamepadFocusOptions?)
 	if not RunService:IsClient() then
@@ -605,7 +605,7 @@ local function lerp<T>(a: T, b: T, t: number): T
 	return from:Lerp(b, t)
 end
 
---- Works for numbers and anything with :Lerp. Only info's time, style and direction are used
+--- works for numbers and anything with :Lerp, and only info's time, style and direction are used
 local function useTween<T>(source: Ref<T> | () -> T, info: TweenInfo): Ref<T>
 	local getter = toGetter(source)
 	local out = reactivity.ref(getter())

@@ -19,7 +19,7 @@ local CollectionService = game:GetService("CollectionService")
 local RunService = game:GetService("RunService")
 local debugModule = require("./debug")
 
-local IS_STUDIO = RunService:IsStudio()
+const IS_STUDIO = RunService:IsStudio()
 
 type VNode = Types.VNode
 type Props = Types.Props
@@ -191,9 +191,9 @@ local function clearStates(el: Instance)
 	end
 end
 
-local DEVTOOLS_TAG = "RivueComponent"
+const DEVTOOLS_TAG = "RivueComponent"
 
-local DEVTOOLS_ATTRIBUTES = {
+const DEVTOOLS_ATTRIBUTES = {
 	"RivueComponent",
 	"RivueProps",
 	"RivueState",
@@ -207,8 +207,8 @@ local DEVTOOLS_ATTRIBUTES = {
 	"RivueInjects",
 }
 
-local DEVTOOLS_CHANNEL_TAG = "RivueDevToolsChannel"
-local TIMELINE_LIMIT = 50
+const DEVTOOLS_CHANNEL_TAG = "RivueDevToolsChannel"
+const TIMELINE_LIMIT = 50
 
 local devtoolsChannels: { [Instance]: boolean } = {}
 local timeline: { string } = {}
@@ -293,7 +293,7 @@ local function isGuiObject(el: Instance, className: string?): boolean
 	return cached
 end
 
-local TEXT_CLASSES: { [string]: boolean } = table.freeze({ TextLabel = true, TextButton = true, TextBox = true }) :: any
+const TEXT_CLASSES: { [string]: boolean } = table.freeze({ TextLabel = true, TextButton = true, TextBox = true }) :: any
 
 local function isTextObject(el: Instance, className: string?): boolean
 	return TEXT_CLASSES[className or el.ClassName] == true
@@ -323,23 +323,23 @@ local function layoutOptions(value: any): LayoutOptions
 	return value :: LayoutOptions
 end
 
-local HORIZONTAL_ALIGN: { [string]: Enum.HorizontalAlignment } = table.freeze({
+const HORIZONTAL_ALIGN: { [string]: Enum.HorizontalAlignment } = table.freeze({
 	start = Enum.HorizontalAlignment.Left,
 	center = Enum.HorizontalAlignment.Center,
 	["end"] = Enum.HorizontalAlignment.Right,
 }) :: any
-local VERTICAL_ALIGN: { [string]: Enum.VerticalAlignment } = table.freeze({
+const VERTICAL_ALIGN: { [string]: Enum.VerticalAlignment } = table.freeze({
 	start = Enum.VerticalAlignment.Top,
 	center = Enum.VerticalAlignment.Center,
 	["end"] = Enum.VerticalAlignment.Bottom,
 }) :: any
-local FLEX_JUSTIFY: { [string]: Enum.UIFlexAlignment } = table.freeze({
+const FLEX_JUSTIFY: { [string]: Enum.UIFlexAlignment } = table.freeze({
 	["space-between"] = Enum.UIFlexAlignment.SpaceBetween,
 	["space-around"] = Enum.UIFlexAlignment.SpaceAround,
 	["space-evenly"] = Enum.UIFlexAlignment.SpaceEvenly,
 	fill = Enum.UIFlexAlignment.Fill,
 }) :: any
-local FLEX_MODES: { [string]: Enum.UIFlexMode } = table.freeze({
+const FLEX_MODES: { [string]: Enum.UIFlexMode } = table.freeze({
 	fill = Enum.UIFlexMode.Fill,
 	grow = Enum.UIFlexMode.Grow,
 	shrink = Enum.UIFlexMode.Shrink,
@@ -491,7 +491,7 @@ local sugarSpecs: { [string]: SugarSpec } = {
 		end,
 	},
 }
-local SUGAR_PROPS = table.freeze(sugarSpecs)
+const SUGAR_PROPS = table.freeze(sugarSpecs)
 
 local function setSugarProp(inst: Instance, key: string, value: unknown, vnode: VNode)
 	local sugar = vnode._sugar or {}
@@ -685,15 +685,15 @@ end
 
 local applyProp: (inst: Instance, key: string, value: any, vnode: RenderVNode) -> ()
 
---- The property is written from its own small effect: when what the getter reads changes, only
---- this property is written, and the component that rendered it doesn't run again
+--- the property is written from its own tiny effect, so when what the getter reads changes, only
+--- this property is written and the component that rendered it doesn't run again
 local function bindProp(inst: Instance, key: string, getter: () -> unknown, vnode: RenderVNode)
 	local bindings: { [any]: any } = vnode._bindings or {}
 	vnode._bindings = bindings
 	bindings[BINDING_VNODE] = vnode
 	local eff = reactivity.effect(function()
 		local value = getter()
-		-- Untracked: in Immediate signal mode handlers run here and would become deps
+		-- untracked, since in Immediate signal mode handlers run here and would become deps
 		reactivity._untracked(function()
 			applyProp(inst, key, value, bindings[BINDING_VNODE])
 		end)
@@ -897,9 +897,9 @@ local function runTransitionHooks(vnode: RenderVNode, name: string, fn: ((el: In
 	end
 end
 
---- Keeps only properties this element has, so one preset can serve a Frame and a TextLabel (one
---- unknown property makes TweenService reject the whole tween). A function value gets the current
---- value and returns the goal, for relative moves like "20 px below where it is"
+--- keeps only the properties this element has, so one preset can serve a Frame and a TextLabel
+--- (one unknown property makes TweenService reject the whole tween), and a function value gets
+--- the current value and returns the goal, for relative moves like "20 px below where it is"
 local function resolveGoals(el: Instance, goals: { [string]: any }): { [string]: any }
 	local out = {}
 	for k, v in goals do
@@ -1008,7 +1008,7 @@ local function asComponent(vnodeType: unknown): ComponentDef?
 	return nil
 end
 
-local RESERVED_PROPS: { [string]: boolean } = table.freeze({
+const RESERVED_PROPS: { [string]: boolean } = table.freeze({
 	__directives = true,
 	__states = true,
 	key = true,
@@ -1040,7 +1040,7 @@ local function collectClassNames(value: unknown, out: { string })
 	end
 end
 
-local STYLE_VARIANTS: { [string]: boolean } = table.freeze({
+const STYLE_VARIANTS: { [string]: boolean } = table.freeze({
 	hover = true,
 	pressed = true,
 	selected = true,
@@ -1050,7 +1050,7 @@ local STYLE_VARIANTS: { [string]: boolean } = table.freeze({
 	desktop = true,
 	console = true,
 }) :: any
-local INTERACTION_STATES = table.freeze({ "selected", "hover", "pressed" })
+const INTERACTION_STATES = table.freeze({ "selected", "hover", "pressed" })
 
 local function mergeInto(into: Props, from: unknown)
 	if type(from) == "table" then
@@ -1060,8 +1060,8 @@ local function mergeInto(into: Props, from: unknown)
 	end
 end
 
---- The owner's styles option is checked before the app's styles. Device variants are merged here,
---- interaction states are left in __states for the element to apply on input
+--- the owner's styles option is checked before the app's styles, device variants are merged here,
+--- and interaction states are left in __states for the element to apply on input
 local function applyClasses(props: Props, owner: ComponentInstance?, appContext: AppContext?): Props
 	local names: { string } = {}
 	collectClassNames(props.class, names)
@@ -1196,7 +1196,7 @@ local function isPress(input: InputObject): boolean
 	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
 end
 
---- Runs after an element's props are written, so active states sit on top of the new base values
+--- runs after an element's props are written, so active states sit on top of the new base values
 local function syncStates(vnode: RenderVNode, el: Instance)
 	local props = vnode.props
 	local variants = if props then props.__states else nil
@@ -1266,7 +1266,7 @@ local function syncStates(vnode: RenderVNode, el: Instance)
 	applyStates(el, current)
 end
 
-local LAYOUT_CLASSES: { [string]: boolean } =
+const LAYOUT_CLASSES: { [string]: boolean } =
 	table.freeze({ UIListLayout = true, UIGridLayout = true, UIPageLayout = true, UITableLayout = true }) :: any
 
 local function hasLayoutChild(children: { Child }): boolean
@@ -1280,7 +1280,7 @@ end
 
 local appliedLayoutOrder: { [Instance]: number } = setmetatable({}, { __mode = "k" }) :: any
 
-local LAYOUT_STEP = 64
+const LAYOUT_STEP = 64
 
 local function collectLayoutTargets(children: { Child }, out: { GuiObject })
 	for i = 1, table.maxn(children) do
@@ -1319,10 +1319,10 @@ local function writeLayoutOrder(el: GuiObject, value: number)
 	end
 end
 
---- Gives children increasing LayoutOrder in list order, so a layout shows them as rendered.
---- The longest run of children already in order keeps its values; only the others are written,
---- into the gaps between their neighbours. Removing, appending or prepending a row writes one
---- value. Fragments are counted through, and a child that sets LayoutOrder itself keeps it.
+--- gives children increasing LayoutOrder in list order, so a layout shows them as rendered
+--- the longest run of children already in order keeps its values, and only the others get written,
+--- into the gaps between their neighbours, so removing, appending or prepending a row writes one
+--- value (fragments are counted through, and a child that sets LayoutOrder itself keeps it)
 local function syncLayoutOrder(children: { Child })
 	local els: { GuiObject } = {}
 	collectLayoutTargets(children, els)
@@ -1560,7 +1560,7 @@ local function deactivateComponent(vnode: RenderVNode)
 	end)
 end
 
---- doRemove is false when an ancestor Instance is destroyed anyway
+--- doRemove is false when an ancestor Instance is getting destroyed anyway
 local function unmountVNode(vnode: RenderVNode?, poolOpt: PoolOptions?, doRemove: boolean?)
 	if vnode == nil then
 		return
@@ -1717,7 +1717,7 @@ local function patchKeyedChildren(
 				patch(oc, nc, parent, poolOpt)
 				oldMap[k] = nil
 			else
-				-- Don't look rows up by key in the parent, another list there may own one
+				-- don't look rows up by key in the parent, another list in there might own one
 				patch(nil, nc, parent, poolOpt)
 			end
 		else
@@ -1855,7 +1855,7 @@ local function withRenderingInstance(inst: ComponentInstance, fn: () -> ())
 	end
 end
 
---- props.to, or in place when props.disabled. Nil if props.to isn't parented yet
+--- props.to, or in place when props.disabled, and nil if props.to isn't parented yet
 local function resolveTeleportTarget(vnode: RenderVNode, container: Instance): Instance?
 	local props = vnode.props
 	if props and props.disabled then
@@ -1913,12 +1913,12 @@ local function patchTeleport(oldVNode: RenderVNode, newVNode: RenderVNode, conta
 	mountTeleport(newVNode, container, poolOpt)
 end
 
-local DESCRIBE_DEPTH = 2
-local DESCRIBE_FIELDS = 8
+const DESCRIBE_DEPTH = 2
+const DESCRIBE_FIELDS = 8
 
-local ESCAPES: { [string]: string } =
+const ESCAPES: { [string]: string } =
 	table.freeze({ ["\\"] = "\\\\", ['"'] = '\\"', ["\n"] = "\\n", ["\t"] = "\\t", ["\r"] = "\\r" }) :: any
-local UNESCAPES: { [string]: string } = table.freeze({ n = "\n", t = "\t", r = "\r" }) :: any
+const UNESCAPES: { [string]: string } = table.freeze({ n = "\n", t = "\t", r = "\r" }) :: any
 
 local function escapeText(text: string): string
 	return (string.gsub(text, '[\\"\n\t\r]', ESCAPES))
@@ -1960,7 +1960,7 @@ local function describeValue(value: unknown, depth: number?): string
 	return t
 end
 
-local DEVTOOLS_TEXT_LIMIT = 1000
+const DEVTOOLS_TEXT_LIMIT = 1000
 
 local function devtoolsText(lines: { string }): string
 	table.sort(lines)
@@ -2011,8 +2011,8 @@ local function writeDevtoolsState(inst: ComponentInstance, el: Instance)
 	el:SetAttribute("RivueState", devtoolsText(state))
 end
 
---- Applies "key=value" from the DevTools plugin to the ref setup returned as `key`. Only numbers,
---- strings and booleans, and only when the text parses as the ref's current type
+--- applies "key=value" from the DevTools plugin to the ref setup returned as `key`, but only for
+--- numbers, strings and booleans, and only when the text parses as the ref's current type
 local function applyDevtoolsEdit(inst: ComponentInstance, el: Instance)
 	local raw = el:GetAttribute("RivueEdit")
 	if type(raw) ~= "string" then
@@ -2371,7 +2371,7 @@ local function trySetOnlyText(el: Instance, className: string, children: { Child
 	return false
 end
 
---- Compares props, treating a new event handler as equal: it's swapped into the live
+--- compares props, treating a new event handler as equal, since it's swapped into the live
 --- connection instead, so rows re-rendered with fresh closures skip the prop diff
 local function propsEqualSwappingHandlers(oldProps: Props?, newProps: Props?, vnode: RenderVNode): boolean
 	if oldProps == newProps then
@@ -2873,9 +2873,9 @@ local function createApp(root: VNode | ComponentDef, opts: AppOptions?): App
 	return api
 end
 
---- Calls an element's current handler for an event prop, as if the event fired. Scripts can't fire
---- engine signals like Activated, so tests use this instead. Updates are batched as usual: call
---- Rivue.nextTick() before checking the result
+--- calls an element's current handler for an event prop, as if the event fired, since scripts
+--- can't fire engine signals like Activated
+--- updates are batched as usual, so call Rivue.nextTick() before checking the result
 local function trigger(inst: Instance, key: string, ...: any)
 	local handlers = elementHandlers[inst]
 	local handler = if handlers then handlers[key] else nil

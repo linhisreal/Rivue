@@ -88,14 +88,14 @@ type InstanceData = {
 
 export type ComponentInstance = typeof(setmetatable({} :: InstanceData, ComponentInstance))
 
-local IS_STUDIO = RunService:IsStudio()
+const IS_STUDIO = RunService:IsStudio()
 
 local currentInstance: ComponentInstance? = nil
 local createRenderContext: (self: ComponentInstance) -> { [string]: any }
 local currentRenderingInstance: ComponentInstance? = nil
 local uidCounter = 0
 
-local EMPTY_APP_CONTEXT: AppContext =
+const EMPTY_APP_CONTEXT: AppContext =
 	{ provides = {}, config = { globalProperties = {} }, components = {}, styles = {} }
 
 local function setCurrentInstance(i: ComponentInstance?): ()
@@ -207,7 +207,7 @@ local function provide(key: unknown, value: unknown): ()
 	inst.provides[key] = value
 end
 
---- Like Vue, inject() looks above the component, so it can read a key and provide a new value for it
+--- like Vue, inject() looks above the component, so it can read a key and provide a new value for it
 local function providedAbove(inst: ComponentInstance, key: unknown): unknown
 	if inst.appContext.config.devtools then
 		local injected = inst._injected or {}
@@ -794,14 +794,14 @@ local function updateComponentProps(instance: ComponentInstance, rawProps: Props
 	end
 end
 
---- Replaces a component's slots in place (ctx.slots points at the same table)
+--- swaps a component's slots in place (ctx.slots points at this same table)
 local function updateComponentSlots(instance: ComponentInstance, children: { Child }, slots: Types.Slots?): boolean
 	local defaultSlots = instance.slots
 	local namedSlots = instance.namedSlots
 	if #defaultSlots == 0 and #children == 0 and next(namedSlots) == nil and slots == nil then
 		return false
 	end
-	-- Patched against itself, this is our own slot table, so don't clear it
+	-- patched against itself, this is already our own slot table, so don't clear it
 	if children ~= defaultSlots then
 		table.clear(defaultSlots)
 		table.move(children, 1, #children, 1, defaultSlots)
@@ -815,7 +815,7 @@ local function updateComponentSlots(instance: ComponentInstance, children: { Chi
 	return true
 end
 
---- name: "before-enter", "enter", "after-enter", "before-leave", "leave" or "after-leave"
+--- name is "before-enter", "enter", "after-enter", "before-leave", "leave" or "after-leave"
 local function onTransition(name: string, fn: (el: Instance) -> ()): ()
 	local inst = currentInstance
 	if not inst then
