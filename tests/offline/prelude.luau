@@ -3,11 +3,11 @@
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 --[[
-	Minimal Roblox stand-ins (game, task, signals, Instances) so the test suites can run in
-	Lune. Time is virtual: each step advances 1/60s and fires RenderStepped/Stepped/Heartbeat.
-	Only what the runtime and tests use is implemented.
+	tiny Roblox stand-ins (game, task, signals, Instances) so the test suites can run in Lune
+	time is virtual: each step moves 1/60s forward and fires RenderStepped/Stepped/Heartbeat
+	only what the runtime and tests actually use is here
 
-	Run with `lune run test`
+	run it with `lune run test`
 ]]
 
 local now = 0
@@ -144,8 +144,10 @@ local function step(dt)
 	end
 	flushDeferred()
 	renderStepped:Fire(dt)
-	if services and services.RunService.Stepped then
+	if services then
 		services.RunService.Stepped:Fire(now, dt)
+		services.RunService.PreSimulation:Fire(dt)
+		services.Workspace.DistributedGameTime = now
 	end
 	heartbeat:Fire(dt)
 	flushDeferred()
@@ -153,10 +155,10 @@ end
 tick = function()
 	return now
 end
--- Tests that fire engine input signals check this: Studio scripts can't fire them
+-- tests that fire engine input signals check this, since Studio scripts can't fire them
 __OFFLINE = true
 local realOs = os
--- Real wall clock for benchmarks (os.clock is virtual here)
+-- real wall clock for benchmarks (os.clock is virtual here)
 __realClock = realOs.clock
 os = setmetatable({
 	clock = function()
@@ -205,7 +207,7 @@ NumberSequence = {
 }
 warn = function(...)
 	print("WARN", ...)
-	-- Like Roblox, warnings also reach LogService.MessageOut
+	-- like Roblox, warnings also reach LogService.MessageOut
 	local logService = services and services.LogService
 	if logService then
 		local parts = {}
@@ -244,6 +246,7 @@ services = {
 		Heartbeat = heartbeat,
 		RenderStepped = renderStepped,
 		Stepped = makeSignal(),
+		PreSimulation = makeSignal(),
 		PreRender = renderStepped,
 		PostSimulation = heartbeat,
 	},
@@ -357,8 +360,8 @@ require = function(obj)
 	end
 	return cache[obj]
 end
--- String requires, resolved like Roblox does: "./x" from the module's parent, "../x" one level
--- up, "@self/x" from the module itself
+-- string requires, resolved the way Roblox does: "./x" from the module's parent, "../x" one
+-- level up, "@self/x" from the module itself
 function __requireFrom(script)
 	return function(target)
 		if type(target) ~= "string" then
@@ -405,7 +408,7 @@ function __runTest(name, fn)
 		end)
 		if not ok then
 			failures += 1
-			print("FAIL " .. name .. ": " .. tostring(err))
+			print(`FAIL {name}: {err}`)
 		else
 			passes += 1
 		end
@@ -568,7 +571,7 @@ local IMAGE_PROPS = { Image = "", ImageTransparency = 0, ImageColor3 = Color3.ne
 local CLASSES = {
 	Folder = { bases = {}, props = {} },
 	Configuration = { bases = {}, props = {} },
-	-- Only for scripts found by path (DevTools Open source): nothing runs them offline
+	-- only for scripts found by path (DevTools Open source), since nothing runs them offline
 	ModuleScript = { bases = { "LuaSourceContainer" }, props = { { Source = "" } } },
 	Frame = { bases = { "GuiObject", "GuiBase2d" }, props = { GUI_PROPS } },
 	ScrollingFrame = {
@@ -678,7 +681,7 @@ local CLASSES = {
 	UISizeConstraint = { bases = {}, props = { { MinSize = false, MaxSize = false } } },
 	UITextSizeConstraint = { bases = {}, props = { { MinTextSize = 1, MaxTextSize = 100 } } },
 	Camera = { bases = {}, props = { { ViewportSize = Vector2.new(1280, 720) } } },
-	Workspace = { bases = {}, props = { { CurrentCamera = false } } },
+	Workspace = { bases = {}, props = { { CurrentCamera = false, DistributedGameTime = 0 } } },
 }
 local COMMON_EVENTS = {
 	"Changed",
@@ -702,7 +705,7 @@ Instance = {}
 function Instance.new(className, parent)
 	local def = CLASSES[className]
 	if not def then
-		error('Unable to create an Instance of type "' .. tostring(className) .. '"')
+		error(`Unable to create an Instance of type "{className}"`)
 	end
 	instanceCount += 1
 	local props = { Name = className, ClassName = className }
@@ -724,7 +727,7 @@ function Instance.new(className, parent)
 	for _, e in def.events or {} do
 		events[e] = true
 	end
-	-- Userdata like real Instances, so type(inst) == "userdata"
+	-- userdata like real Instances, so type(inst) == "userdata"
 	local self = newproxy(true)
 	local selfMt = getmetatable(self)
 	local methods = {}
@@ -863,7 +866,7 @@ function Instance.new(className, parent)
 		__focusCalls = (__focusCalls or 0) + 1
 	end
 	function methods:ReleaseFocus() end
-	-- Like Roblox: properties and descendants are copied
+	-- like Roblox, properties and descendants are copied
 	function methods:Clone()
 		local copy = Instance.new(className)
 		for k, v in props do
@@ -883,7 +886,7 @@ function Instance.new(className, parent)
 			__index = function(_, k)
 				__instanceOps = (__instanceOps or 0) + 1
 				if __opKeys then
-					__opKeys["get " .. tostring(k)] = (__opKeys["get " .. tostring(k)] or 0) + 1
+					__opKeys[`get {k}`] = (__opKeys[`get {k}`] or 0) + 1
 				end
 				if k == "Parent" then
 					return parent_
@@ -909,7 +912,7 @@ function Instance.new(className, parent)
 			__newindex = function(_, k, v)
 				__instanceOps = (__instanceOps or 0) + 1
 				if __opKeys then
-					__opKeys["set " .. tostring(k)] = (__opKeys["set " .. tostring(k)] or 0) + 1
+					__opKeys[`set {k}`] = (__opKeys[`set {k}`] or 0) + 1
 				end
 				if k == "Parent" then
 					if destroyed then
@@ -1000,7 +1003,7 @@ do
 			return selection
 		end,
 	}
-	-- Keybinds: tests press keys with __pressKey(Enum.KeyCode.X)
+	-- keybinds: tests press keys with __pressKey(Enum.KeyCode.X)
 	local actions = {}
 	services.ContextActionService = {
 		BindActionAtPriority = function(_, name, fn, _button, _priority, ...)
@@ -1017,7 +1020,7 @@ do
 			end
 		end
 	end
-	-- Translations: tests set __translations[locale][key]
+	-- translations: tests set __translations[locale][key]
 	__translations = {}
 	services.LocalizationService = {
 		RobloxLocaleId = "en-us",
@@ -1079,7 +1082,7 @@ do
 		end,
 	})
 
-	-- TweenService on virtual time: tweens finish after info.Time worth of frames
+	-- TweenService on virtual time, so tweens finish after info.Time worth of frames
 	services.TweenService = {
 		GetValue = function(_, alpha)
 			return alpha
