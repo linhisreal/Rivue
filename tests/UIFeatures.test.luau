@@ -9,26 +9,9 @@ local renderer = require(ReplicatedStorage:WaitForChild("RivueUI"):WaitForChild(
 
 local h = Rivue.h
 
-local function assertEquals(actual: any, expected: any, message: string?)
-	if actual ~= expected then
-		error(
-			string.format(
-				"Assertion failed: %s\nExpected: %s\nActual: %s",
-				message or "values not equal",
-				tostring(expected),
-				tostring(actual)
-			)
-		)
-	end
-	print("✓", message or "Assertion passed")
-end
-
-local function assertTrue(condition: boolean, message: string?)
-	if not condition then
-		error("Assertion failed: " .. (message or "condition is false"))
-	end
-	print("✓", message or "Assertion passed")
-end
+local TestSupport = require(game:GetService("ReplicatedStorage"):WaitForChild("TestSupport"))
+local assertEquals = TestSupport.assertEquals
+local assertTrue = TestSupport.assertTrue
 
 local function runTests()
 	print("\n========== UI FEATURES TEST SUITE ==========\n")
@@ -689,7 +672,7 @@ local function runTests()
 		local grid = container:FindFirstChild("Grid") :: ScrollingFrame
 		task.wait()
 		assertEquals(grid.CanvasSize, UDim2.fromOffset(0, 25 * 60 - 10), "canvas fits 25 rows of 50 with 10 px gaps")
-		-- Unrendered GUI has no size in a Roblox server, so nothing is in view
+		-- unrendered GUI has no size in a Roblox server, so nothing is in view
 		if grid.AbsoluteSize.Y == 0 then
 			print("  skipped: needs a rendered viewport")
 		else
@@ -736,7 +719,7 @@ local function runTests()
 		local feed = container:FindFirstChild("Feed") :: ScrollingFrame
 		task.wait()
 		assertEquals(feed.CanvasSize, UDim2.fromOffset(0, 50 * 100 + 50 * 20), "canvas is the sum of the row heights")
-		-- Unrendered GUI has no size in a Roblox server, so nothing is in view
+		-- unrendered GUI has no size in a Roblox server, so nothing is in view
 		if feed.AbsoluteSize.Y == 0 then
 			print("  skipped: needs a rendered viewport")
 		else
@@ -757,7 +740,7 @@ local function runTests()
 
 	print("Test 15: useViewportSize / useInputType / useSelection / useTween / useSpring")
 	do
-		-- The camera size and input type are read-only in Studio
+		-- the camera size and input type are read-only in Studio
 		if __OFFLINE then
 			local size = Rivue.useViewportSize()
 			assertEquals(size.value.X, 1280, "Viewport size read from the camera")
@@ -772,7 +755,7 @@ local function runTests()
 			assertEquals(inputType.value, "gamepad", "Gamepad input switches the type")
 		end
 
-		-- A server has no PlayerGui, and SelectedObject needs one
+		-- a server has no PlayerGui, and SelectedObject needs one
 		if game:GetService("RunService"):IsClient() then
 			local selected, select = Rivue.useSelection()
 			local button = Instance.new("TextButton")
@@ -799,7 +782,7 @@ local function runTests()
 		assertTrue(math.abs(sprung.value - 10) < 0.01, "useSpring settles on the target")
 		scope:stop()
 
-		-- shallowRef: offline, UDim2 and Color3 are tables that a ref would wrap (in Roblox they're userdata)
+		-- shallowRef, since offline UDim2 and Color3 are tables a ref would wrap (in Roblox they're userdata)
 		local size = Rivue.shallowRef(UDim2.fromOffset(0, 0))
 		local color = Rivue.shallowRef(Color3.new(0, 0, 0))
 		local springScope = Rivue.effectScope()

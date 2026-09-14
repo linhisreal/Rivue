@@ -2,7 +2,7 @@
 -- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
--- One test per bug that was found and fixed, so they stay fixed.
+-- one test per bug we found and fixed, so they stay fixed
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GuiService = game:GetService("GuiService")
@@ -12,26 +12,9 @@ local renderer = require(ReplicatedStorage:WaitForChild("RivueUI"):WaitForChild(
 
 local h = Rivue.h
 
-local function assertEquals(actual: any, expected: any, message: string?)
-	if actual ~= expected then
-		error(
-			string.format(
-				"Assertion failed: %s\nExpected: %s\nActual: %s",
-				message or "values not equal",
-				tostring(expected),
-				tostring(actual)
-			)
-		)
-	end
-	print("✓", message or "Assertion passed")
-end
-
-local function assertTrue(condition: boolean, message: string?)
-	if not condition then
-		error("Assertion failed: " .. (message or "condition is false"))
-	end
-	print("✓", message or "Assertion passed")
-end
+local TestSupport = require(game:GetService("ReplicatedStorage"):WaitForChild("TestSupport"))
+local assertEquals = TestSupport.assertEquals
+local assertTrue = TestSupport.assertTrue
 
 local function mount(component: any): Instance
 	local container = Instance.new("Frame")
@@ -48,7 +31,7 @@ local function runTests()
 		local runs = 0
 		local stop = Rivue.watchEffect(function()
 			runs += 1
-			count.value = count.value + 1
+			count.value += 1
 		end)
 		task.wait(0.1)
 		stop()
@@ -632,7 +615,7 @@ local function runTests()
 			name = "Nested",
 			props = { levels = { type = "number" } },
 			setup = function(props)
-				-- Provided before injecting, which is the order that used to read its own value
+				-- provided before injecting, which is the order that used to read its own value
 				Rivue.provide("depth", (Rivue.inject("depth", 0) :: number) + 1)
 				table.insert(depths, Rivue.inject("depth", 0) :: number)
 				return function()
@@ -691,7 +674,7 @@ local function runTests()
 		task.wait()
 		assertEquals(unmounted, 1, "excluding it unmounts the cached copy")
 
-		-- Excluded while on screen: switching away unmounts it instead of caching it
+		-- excluded while on screen, so switching away unmounts it instead of caching it
 		exclude.value = {}
 		tab.value = "kept"
 		task.wait()
@@ -706,8 +689,8 @@ local function runTests()
 
 	print("A Row keeps its children when a sibling with prop defaults mounts in an update")
 	do
-		-- The sibling's defaults made the Column patch the Row's vnode against itself, and slot
-		-- replacement cleared the table it was copying from
+		-- the sibling's defaults made the Column patch the Row's vnode against itself, and slot
+		-- replacement cleared the very table it was copying from
 		local Sibling = Rivue.defineComponent({
 			name = "Sibling",
 			props = { label = { type = "string", default = "x" } },
@@ -747,7 +730,7 @@ local function runTests()
 
 	print("A long chain of computeds stays below Luau's C call limit")
 	do
-		-- Each computed used its own pcall, so the 99th level overflowed the C stack and read nil
+		-- each computed used its own pcall, so the 99th level overflowed the C stack and read nil
 		local base = Rivue.ref(1)
 		local chain: { any } = { base }
 		for i = 2, 150 do
@@ -785,7 +768,7 @@ local function runTests()
 
 	print("emit() after unmount doesn't call the parent")
 	do
-		-- A request that finished after its panel closed called the parent's handler on a dead child
+		-- a request that finished after its panel closed called the parent's handler on a dead child
 		local emitLater: ((string) -> ())?
 		local called = false
 		local Panel = Rivue.defineComponent({
@@ -812,7 +795,7 @@ local function runTests()
 
 	print("Errors in event handlers and watchers reach onErrorCaptured and errorHandler")
 	do
-		-- They only reached the console, so ErrorBoundary and error reporters never saw them
+		-- they only reached the console, so ErrorBoundary and error reporters never saw them
 		local captured: { string } = {}
 		local reported: { string } = {}
 		local source = Rivue.ref(0)
@@ -877,7 +860,7 @@ local function runTests()
 
 	print("A class in slot content uses the styles of the component that wrote it")
 	do
-		-- Rows passed into a Column were styled by Column, which has no styles of its own
+		-- rows passed into a Column were styled by Column, which has no styles of its own
 		local Panel = Rivue.defineComponent({
 			name = "StyledPanel",
 			styles = { title = { TextColor3 = Color3.fromRGB(255, 0, 0) } },
@@ -922,7 +905,7 @@ local function runTests()
 
 	print("A router meta that refers to itself doesn't crash the DevTools")
 	do
-		-- Describing the route for the DevTools recursed forever and killed the navigation
+		-- describing the route for the DevTools recursed forever and killed the navigation
 		local ok = pcall(function()
 			local meta = {}
 			meta.self = meta

@@ -7,28 +7,10 @@ local Rivue = require(ReplicatedStorage:WaitForChild("RivueUI"))
 local Router = require(ReplicatedStorage:WaitForChild("RivueRouter"))
 local h = Rivue.h
 
-local function assertEquals(actual: any, expected: any, message: string)
-	if actual ~= expected then
-		error(`Assertion failed: {message}\nExpected: {tostring(expected)}\nActual: {tostring(actual)}`)
-	end
-	print("✓", message)
-end
-
-local function assertTrue(condition: boolean, message: string)
-	if not condition then
-		error("Assertion failed: " .. message)
-	end
-	print("✓", message)
-end
-
-local function find(root: Instance, name: string): Instance?
-	for _, child in root:GetDescendants() do
-		if child.Name == name then
-			return child
-		end
-	end
-	return nil
-end
+local TestSupport = require(game:GetService("ReplicatedStorage"):WaitForChild("TestSupport"))
+local assertEquals = TestSupport.assertEquals
+local assertTrue = TestSupport.assertTrue
+local find = TestSupport.find
 
 return function()
 	print("useAsync")
@@ -623,11 +605,11 @@ return function()
 		app:unmount()
 	end
 
-	-- A server has no selection to move
+	-- a server has no selection to move
 	if game:GetService("RunService"):IsClient() then
 		print("useGamepadFocus")
 		local GuiService = game:GetService("GuiService")
-		-- Offline, services aren't children of game, so this folder stands in for "in the game"
+		-- offline, services aren't children of game, so this folder stands in for "in the game"
 		local inGame = Instance.new("Folder")
 		inGame.Parent = game
 		local outside = Instance.new("TextButton")
@@ -651,7 +633,7 @@ return function()
 		screen.Parent = workspace
 		local app = Rivue.createApp(Menu)
 		app:mount(screen)
-		-- The focus waits for the post flush, when template refs are set
+		-- the focus waits for the post flush, which is when template refs are set
 		task.wait(0.1)
 		assertEquals(GuiService.SelectedObject, find(screen, "Play"), "the target is selected on mount")
 		app:unmount()

@@ -5,34 +5,17 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Remote = require(ReplicatedStorage:WaitForChild("RivueRemote"))
 
-local function assertEquals(actual: any, expected: any, message: string?)
-	if actual ~= expected then
-		error(
-			string.format(
-				"Assertion failed: %s\nExpected: %s\nActual: %s",
-				message or "values not equal",
-				tostring(expected),
-				tostring(actual)
-			)
-		)
-	end
-	print("✓", message or "Assertion passed")
-end
-
-local function assertTrue(condition: boolean, message: string?)
-	if not condition then
-		error("Assertion failed: " .. (message or "condition is false"))
-	end
-	print("✓", message or "Assertion passed")
-end
+local TestSupport = require(game:GetService("ReplicatedStorage"):WaitForChild("TestSupport"))
+local assertEquals = TestSupport.assertEquals
+local assertTrue = TestSupport.assertTrue
 
 local RunService = game:GetService("RunService")
 
--- After the client tests: offline, requests loop back to these handlers
+-- runs after the client tests, since offline, requests loop back to these handlers
 local function runServerTests()
 	print("Server: request handling")
 	do
-		-- Offline the stub RunService says client, so pretend to be a server for this part
+		-- offline, the stub RunService says client, so we pretend to be a server for this part
 		local isServer = RunService.IsServer
 		if __OFFLINE then
 			(RunService :: any).IsServer = function()
@@ -141,7 +124,7 @@ local function runTests()
 
 	print("Test 3: request() creates Response event")
 	do
-		-- Nothing answers, so this times out
+		-- nothing answers, so this times out
 		task.spawn(function()
 			Remote.request("testRequest", { value = 123 }, 0.1)
 		end)
@@ -166,7 +149,7 @@ local function runTests()
 		assertTrue(folder and folder:FindFirstChild("Events") ~= nil, "Server events arrive on one RemoteEvent")
 		assertTrue(folder and folder:FindFirstChild("CustomEvent") == nil, "No RemoteEvent per event name")
 		assertTrue(conn.Connected, "The connection starts connected")
-		-- Sending needs a server, covered by tests/offline/RemoteServer.test.luau
+		-- sending needs a server, so tests/offline/RemoteServer.test.luau covers it
 		conn:Disconnect()
 		assertTrue(not conn.Connected, "and Disconnect works like a signal connection's")
 	end
@@ -211,7 +194,7 @@ local function runTests()
 		local conn1 = Remote.on("MultiEvent", function() end)
 		local conn2 = Remote.on("MultiEvent", function() end)
 		assertTrue(conn1.Connected and conn2.Connected, "Both listeners are connected")
-		-- Sending needs a server, covered by tests/offline/RemoteServer.test.luau
+		-- sending needs a server, so tests/offline/RemoteServer.test.luau covers it
 		conn1:Disconnect()
 		assertTrue(conn2.Connected, "Disconnecting one leaves the other")
 		conn2:Disconnect()
