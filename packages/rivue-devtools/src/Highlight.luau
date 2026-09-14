@@ -1,6 +1,9 @@
 --!nonstrict
+--!optimize 2
 -- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
+
+local TweenService = game:GetService("TweenService")
 
 local Highlight = {}
 
@@ -9,7 +12,7 @@ local box: Frame? = nil
 local conns: { RBXScriptConnection } = {}
 local parentOverride: Instance? = nil
 
---- Tests mount the overlay somewhere they can inspect
+--- tests mount the overlay somewhere they can look at it
 function Highlight.setParent(parent: Instance?)
 	parentOverride = parent
 end
@@ -38,8 +41,8 @@ function Highlight.hide()
 	end
 end
 
---- Only GuiObjects on a ScreenGui have a screen position. Anything else (a SurfaceGui, a Folder
---- root) is skipped rather than outlined in the wrong place
+--- only GuiObjects on a ScreenGui have a screen position, so anything else (a SurfaceGui, a
+--- Folder root) is skipped rather than outlined in the wrong place
 function Highlight.show(target: Instance)
 	Highlight.hide()
 	if not target:IsA("GuiObject") then
@@ -127,7 +130,7 @@ function Highlight.flash(target: Instance)
 	stroke.Thickness = 2
 	stroke.Parent = frame
 	frame.Parent = flashes
-	game:GetService("TweenService"):Create(stroke, TweenInfo.new(0.6), { Transparency = 1 }):Play()
+	TweenService:Create(stroke, TweenInfo.new(0.6), { Transparency = 1 }):Play()
 	task.delay(0.6, function()
 		frame:Destroy()
 	end)

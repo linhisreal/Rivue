@@ -1,4 +1,5 @@
 --!nonstrict
+--!optimize 2
 -- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
@@ -390,8 +391,8 @@ local function rowHeight(density: string?): number
 	return ROWS[density or "comfortable"] or ROWS.comfortable
 end
 
---- Rebuilds the shared style table in place when the palette or density changed, so components
---- holding `styles` see the new values on their next render
+--- rebuilds the shared style table in place when the palette or density changes, so components
+--- holding `styles` pick up the new values on their next render
 local function sync(palette: Theme.Palette, density: string?)
 	if built.palette == palette and built.density == density then
 		return

@@ -1,8 +1,9 @@
 --!nonstrict
+--!optimize 2
 -- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
--- A plugin can't require the game's modules, so the runtime mirrors components into attributes
+-- a plugin can't require the game's modules, so the runtime mirrors components into attributes
 
 local Rivue = require(script.Parent:WaitForChild("RivueUI"))
 local DevTools = require(script.Parent:WaitForChild("App"))
@@ -13,6 +14,8 @@ local toolbar = self:CreateToolbar("Rivue")
 local button = toolbar:CreateButton("DevTools", "Show the Rivue components on screen", "")
 button.ClickableWhenViewportHidden = true
 
+-- docked right and closed until opened; 340 x 520 when floating, never smaller than 260 x 240
+-- (https://create.roblox.com/docs/reference/engine/classes/DockWidgetPluginGui)
 local widget = self:CreateDockWidgetPluginGuiAsync(
 	"RivueDevTools",
 	DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false, false, 340, 520, 260, 240)
