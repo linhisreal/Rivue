@@ -2,9 +2,9 @@
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 --[[
-	Builds one script out of the offline prelude, the runtime, the examples, the demo app and
-	the given test suites, so they run outside Studio. Replaces Instance-based requires with
-	__defineModule (see tests/offline/prelude.luau).
+	glues the offline prelude, the runtime, the examples, the demo app and the given test suites
+	into one script, so they can run outside Studio
+	Instance-based requires become __defineModule calls (see tests/offline/prelude.luau)
 ]]
 
 local fs = require("@lune/fs")
@@ -58,11 +58,12 @@ local function bundle(suites: { Suite }): string
 	addFolder(out, "examples/components", "examplesFolder", "ReplicatedStorage", "Examples")
 	addFolder(out, "dev/Demo", "demoFolder", "ReplicatedStorage", "Demo")
 	addFolder(out, "packages/rivue-devtools/src", "devtoolsFolder", "ReplicatedStorage", "RivueDevTools")
-	-- The plugin requires its own copy of Rivue next to it
+	-- the plugin requires its own copy of Rivue sitting next to it
 	table.insert(out, "devtoolsFolder._children.RivueUI = rivueScript")
 	defineModule(out, "nil", "RivueUI", fs.readFile("packages/rivue-ui/src/init.luau"))
 	defineModule(out, "ReplicatedStorage", "RivueRemote", fs.readFile("packages/rivue-remote/src/init.luau"))
 	defineModule(out, "ReplicatedStorage", "RivueRouter", fs.readFile("packages/rivue-router/src/init.luau"))
+	defineModule(out, "ReplicatedStorage", "TestSupport", fs.readFile("tests/support/TestSupport.luau"))
 
 	for _, suite in suites do
 		table.insert(out, `__runTest("{suite.name}", function(script)\n{suite.source}\nend)`)
