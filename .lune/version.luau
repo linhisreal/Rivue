@@ -2,14 +2,15 @@
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 --[[
-	Sets the version of one package. Each package has its own version; the repo's releases are
-	tagged separately (see docs/RELEASING.md).
+	sets the version of one package
+	every package has its own version, and the repo's releases are tagged separately (see
+	docs/RELEASING.md)
 
 	lune run version rivue-ui 0.9.0-rc.3
 	lune run version rivue-remote 0.7.0-beta.1
 
-	Updates that package's wally.toml and pesde.toml (and lockfiles, if you have them locally), the
-	version field in its source, and its install line in the README.
+	it updates that package's wally.toml and pesde.toml (and lockfiles, if you have them locally),
+	the version field in its source, and its install lines in the README and docs/INSTALLATION.md
 ]]
 
 local fs = require("@lune/fs")
@@ -74,5 +75,7 @@ end
 local wallyToml = if fs.isFile(`{dir}/wally.toml`) then fs.readFile(`{dir}/wally.toml`) else ""
 local wallyName = string.match(wallyToml, 'name = "([^"]+)"')
 if wallyName then
-	update("README.md", `({escape(wallyName)}@)[%w%.%-]+"`, `%1{version}"`, false)
+	for _, file in { "README.md", "docs/INSTALLATION.md" } do
+		update(file, `({escape(wallyName)}@)[%w%.%-]+"`, `%1{version}"`, false)
+	end
 end
