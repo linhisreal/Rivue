@@ -2,14 +2,15 @@
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
 --[[
-	Checks the docs: relative links and #anchors resolve, and every API example runs.
+	checks the docs: relative links and #anchors have to resolve, and every API example has to run
 
 	lune run check-docs
 
-	Examples are the ```lua blocks in docs/api/*.md, except ```lua signature blocks and the ones
-	under a **Type**, **Props** or **Expects** label (those are signatures too). Each one runs in the offline test harness with
-	`Rivue`, `h`, `array` and `Players` defined, the same as the docs assume. Put
-	<!-- server --> on the line before an example that should run as the server.
+	examples are the ```lua blocks in docs/api/*.md, minus ```lua signature blocks and the ones
+	under a **Type**, **Props** or **Expects** label (those are signatures too)
+	each one runs in the offline test harness with `Rivue`, `h`, `array` and `Players` defined,
+	same as the docs assume
+	put <!-- server --> on the line before an example that should run as the server
 ]]
 
 local fs = require("@lune/fs")
@@ -41,7 +42,7 @@ local function markdownIn(dir: string): { string }
 end
 
 local docFiles = { "README.md" }
-for _, dir in { "docs", "docs/guide", "docs/api", "examples" } do
+for _, dir in { "docs", "docs/guide", "docs/api", "docs/blog", "examples" } do
 	for _, file in markdownIn(dir) do
 		table.insert(docFiles, file)
 	end
@@ -166,7 +167,7 @@ local function collectExamples(): { Example }
 					table.insert(body, string.sub(text[i], indent + 1))
 					i += 1
 				end
-				-- Blocks before the first entry are the page's "examples assume" preamble
+				-- blocks before the first entry are the page's "examples assume" preamble
 				if seenHeading and section ~= "Type" and section ~= "Props" and section ~= "Expects" then
 					table.insert(out, { label = `{name}:{start}`, code = table.concat(body, "\n"), server = server })
 				end
@@ -180,7 +181,7 @@ end
 
 local function checkExamples(errors: { string }): number
 	local examples = collectExamples()
-	-- One closure per example, so locals don't pile up in a single function
+	-- one closure per example, so locals don't pile up in a single function
 	local source = { "local examples = {}" }
 	for _, example in examples do
 		table.insert(
