@@ -4,7 +4,8 @@
 
 **Learn it:** [Guide 1: Introduction](../guide/01-introduction.md) · [Guide 4: Components](../guide/04-components.md)
 
-Defining components, their options, and the functions used in `setup()`. Examples assume:
+Everything about making components: defining them, their options, and the functions you'll call in
+`setup()`. Examples assume:
 
 ```lua
 local Rivue = require(game.ReplicatedStorage.RivueUI)
@@ -15,7 +16,7 @@ local h = Rivue.h
 
 ## defineComponent()
 
-Creates a component: a reusable piece of UI with its own state, props and events.
+Creates a component, a reusable piece of UI with its own state, props and events.
 
 ```lua signature
 function defineComponent(options: ComponentOptions): ComponentDef
@@ -36,8 +37,8 @@ function defineComponent(setup: (props: Props, ctx: SetupContext) -> RenderFunct
 **Returns** a `ComponentDef` to pass to `h()`.
 
 > [!WARNING]
-> A component needs `render`, or a `setup` that returns a render function. Otherwise mounting it
-> errors.
+> A component needs `render`, or a `setup` that returns a render function. Without either one,
+> mounting it errors.
 
 ### Example
 
@@ -72,15 +73,16 @@ end, { name = "Counter2" })
 
 ### Details
 
-- `setup` plus `render` is the form these docs use: state in `setup`, markup in `render`.
-- A render function can return a list of vnodes as well as one.
+- `setup` plus `render` is the form these docs use everywhere: state in `setup`, markup in
+  `render`.
+- A render function can return a list of vnodes as well as a single one.
 
 ---
 
 ## setup()
 
 Where a component's state and logic live. It runs once, when the component appears, and returns
-what render needs.
+whatever render needs.
 
 ```lua signature
 setup: (props: Props, ctx: SetupContext) -> RenderFunction | { [string]: any }
@@ -95,8 +97,8 @@ setup: (props: Props, ctx: SetupContext) -> RenderFunction | { [string]: any }
 functions for it.
 
 > [!NOTE]
-> Everything made in `setup()` lives in the component's effect scope and stops on unmount. If
-> `setup()` errors, mounting fails and the error names the component.
+> Everything made in `setup()` lives in the component's effect scope, and stops on unmount. If
+> `setup()` errors, mounting fails, and the error names the component so you know where to look.
 
 ### Example
 
@@ -125,7 +127,8 @@ local RoundTimer = Rivue.defineComponent({
 })
 ```
 
-Typed props, for autocomplete and type errors on typos. The schema still checks values in Studio:
+Typed props, for autocomplete and type errors on typos. The schema still checks values in Studio
+too:
 
 ```lua
 type Props = { title: string, count: number }
@@ -148,8 +151,8 @@ local Header = Rivue.defineComponent({
 
 ## render()
 
-Describes what the component looks like, from what `setup()` returned and the props. It runs again
-whenever state it read changes, so it should only build UI.
+Describes what the component looks like, using what `setup()` returned and the props. It runs again
+whenever state it read changes, so it should only ever build UI.
 
 ```lua signature
 render: (ctx: RenderContext) -> VNode?
@@ -161,7 +164,7 @@ render: (ctx: RenderContext) -> VNode?
 
 > [!WARNING]
 > Assigning a name `setup()` returned as a ref sets the ref (`ctx.open = true`). Any other
-> assignment warns: props belong to the parent.
+> assignment warns, since props belong to the parent.
 
 ### Example
 
@@ -203,7 +206,8 @@ local Divider = Rivue.defineComponent({
 ## Slots
 
 How a parent passes UI into a component, for wrappers like panels, cards and modals. Array children
-are the default slot; named functions fill named areas and can get data from the child.
+are the default slot, and named functions fill named areas (and can even get data back from the
+child).
 
 ```lua signature
 ctx.renderSlot(name: string, scope: any?, fallback: { Child }?): { Child }
@@ -249,7 +253,8 @@ h(Card, { title = "Shop" }, {
 
 ### Details
 
-- Slot functions run during the child's render, so reactive reads inside them re-render the child.
+- Slot functions run during the child's render, so any reactive read inside them re-renders the
+  child.
 
 ---
 
@@ -257,8 +262,8 @@ h(Card, { title = "Shop" }, {
 
 _setup() only_
 
-Makes a value available to every component below this one, without passing it through each level.
-Descendants read it with [`inject()`](#inject).
+Makes a value available to every component below this one, without passing it through every level
+in between. Descendants read it with [`inject()`](#inject).
 
 ```lua signature
 function provide(key: unknown, value: unknown)
@@ -298,7 +303,7 @@ local GameScreen = Rivue.defineComponent({
 
 ## inject()
 
-Reads a value an ancestor component, or the app, provided.
+Reads a value that an ancestor component, or the app, provided.
 
 ```lua signature
 function inject<T>(key: unknown, default: T?): T?
@@ -310,8 +315,8 @@ function inject<T>(key: unknown, default: T?): T?
 | `default` | `T?` | | returned when nothing was provided |
 
 > [!WARNING]
-> Call it in `setup()` or [`app:runWithContext()`](application.md#apprunwithcontext); anywhere
-> else it errors.
+> Call it in `setup()` or [`app:runWithContext()`](application.md#apprunwithcontext). Anywhere
+> else, it errors.
 
 ### Example
 
@@ -341,8 +346,8 @@ local BuyButton = Rivue.defineComponent({
 
 ## hasInjectionContext()
 
-Whether [`inject()`](#inject) would work right now: inside `setup()` or `app:runWithContext()`. For
-composables that can also be called from plain code.
+Checks whether [`inject()`](#inject) would work right now, meaning you're inside `setup()` or
+`app:runWithContext()`. Handy for composables that can also be called from plain code.
 
 ```lua signature
 function hasInjectionContext(): boolean
@@ -366,7 +371,7 @@ end
 _setup() only_
 
 Gives setup a real Instance, or a child component, from render. Mark the element with
-`ref = "name"`; the ref holds it while it's mounted. For focus, sizes and tweens.
+`ref = "name"`, and the ref holds it while it's mounted. Use it for focus, sizes and tweens.
 
 ```lua signature
 function useTemplateRef<T>(name: string): Ref<T?>
@@ -410,7 +415,7 @@ local SearchPanel = Rivue.defineComponent({
 
 _setup() only_
 
-The props passed to this component that it didn't declare; the same as `ctx.attrs`.
+The props passed to this component that it didn't declare. Same thing as `ctx.attrs`.
 
 ```lua signature
 function useAttrs(): Props
@@ -444,7 +449,7 @@ h(LabeledButton, { label = "Teleport", onClick = function() end, BackgroundColor
 
 _setup() only_
 
-The children passed to this component; the same as `ctx.slots`.
+The children passed to this component. Same thing as `ctx.slots`.
 
 ```lua signature
 function useSlots(): { Child }
@@ -470,8 +475,8 @@ h(Stack, nil, { h("TextLabel", { Text = "One" }), h("TextLabel", { Text = "Two" 
 
 ## defineModel()
 
-Lets your own component take `model`, as a TextBox does. It gives you a ref: reading it gets the
-parent's value, and writing it updates the parent.
+Lets your own component take `model`, just like a TextBox does. It gives you a ref: reading it gets
+the parent's value, and writing it updates the parent.
 
 ```lua signature
 function defineModel<T>(options: { name: string?, event: string? }?): (props: Props, ctx: SetupContext) -> Ref<T>
@@ -487,7 +492,7 @@ at module level.
 
 > [!NOTE]
 > If the parent passes no `model`, the ref keeps its own value, as in Vue 3.4, so the component
-> also works on its own.
+> works fine on its own too.
 
 ### Example
 
@@ -514,7 +519,7 @@ local musicEnabled = Rivue.ref(true)
 h(SettingToggle, { label = "Music", model = musicEnabled })
 ```
 
-Several models on one component, like Vue's `v-model:title`; the parent binds them with `models`:
+Several models on one component, like Vue's `v-model:title`. The parent binds them with `models`:
 
 ```lua
 local useColor = Rivue.defineModel({ name = "color" })
@@ -545,8 +550,8 @@ h(ColorPicker, { models = { color = trailColor, opacity = trailOpacity } })
 
 ## useModel()
 
-The same ref as [`defineModel()`](#definemodel), in one call inside `setup()`. Matches Vue's
-`useModel`.
+The same ref as [`defineModel()`](#definemodel), in a single call inside `setup()`. It matches
+Vue's `useModel`.
 
 ```lua signature
 function useModel<T>(props: Props, ctx: SetupContext, name: string?): Ref<T>
@@ -586,8 +591,8 @@ h(VolumeSlider, { model = volume })
 
 ## useId()
 
-A short id that's unique for the session, such as `"r12-1"`. For unique Instance names, or keys for
-CollectionService and attributes.
+A short id that's unique for the session, like `"r12-1"`. Use it for unique Instance names, or keys
+for CollectionService and attributes.
 
 ```lua signature
 function useId(): string
@@ -614,8 +619,8 @@ local Tooltip = Rivue.defineComponent({
 
 ## getCurrentInstance()
 
-The component whose `setup()` is running, or `nil`. For library code; in app code the setup context
-and composables cover what it's usually wanted for.
+The component whose `setup()` is running, or `nil`. It's meant for library code. In app code, the
+setup context and composables cover whatever you'd usually want it for.
 
 ```lua signature
 function getCurrentInstance(): ComponentInstance?
@@ -634,8 +639,8 @@ end
 
 ## defineAsyncComponent()
 
-A component whose code loads only when it's first shown, with optional loading and error states.
-For big screens most players never open.
+A component whose code only loads when it's first shown, with optional loading and error states.
+Great for big screens most players never open.
 
 ```lua signature
 function defineAsyncComponent(loader: () -> ComponentDef, options: AsyncComponentOptions?): ComponentDef
@@ -688,7 +693,8 @@ h(ShopPage)
 ## useAsync()
 
 Runs something that yields, like a RemoteFunction call, and keeps its result, loading state and
-error in refs. For RivueRemote, [`Remote.useRequest()`](remote.md#remoteuserequest) wraps it.
+error in refs. Using RivueRemote? [`Remote.useRequest()`](remote.md#remoteuserequest) wraps it for
+you.
 
 ```lua signature
 function useAsync<T>(fn: (...any) -> T, options: AsyncOptions<T>?): AsyncState<T>
@@ -708,8 +714,8 @@ arguments, and `refresh()` to repeat the last ones.
 
 > [!NOTE]
 > Only the newest run's result lands, so a slow answer to an old request never overwrites a newer
-> one. After a failure, `data` keeps its last good value. Called in `setup()`, results that arrive
-> after unmount are dropped.
+> one. After a failure, `data` keeps its last good value. Called in `setup()`, any result that
+> arrives after unmount is dropped.
 
 ### Example
 
@@ -745,8 +751,8 @@ local Shop = Rivue.defineComponent({
 
 ## props
 
-The inputs a component takes from its parent. Declaring them lets Rivue check types and required
-props in Studio, and fill in defaults.
+The inputs a component takes from its parent. Declare them, and Rivue checks types and required
+props in Studio, and fills in defaults for you.
 
 ```lua signature
 props: PropSchema
@@ -769,8 +775,8 @@ type PropSpec = {
 | `validator` | `(value) -> boolean` | | warn when it returns `false` |
 
 > [!WARNING]
-> `props` is shallow reactive. Read `props.x` where it's used, in render, a computed or a watcher.
-> Copying it into a local in `setup()` takes a snapshot that never updates; use
+> `props` is shallow reactive. Read `props.x` where it's used: in render, a computed or a watcher.
+> Copying it into a local in `setup()` takes a snapshot that never updates, so use
 > [`toRef()`](reactivity-utilities.md#toref) instead.
 
 ### Example
@@ -816,8 +822,8 @@ h(HealthBar, { current = 40, Position = UDim2.fromOffset(10, 10) })
 
 ## emits
 
-The events a component sends to its parent, like `"select"` or `"close"`. The parent listens with
-`onSelect`, `onClose` and so on.
+The events a component sends up to its parent, like `"select"` or `"close"`. The parent listens
+with `onSelect`, `onClose` and so on.
 
 ```lua signature
 emits: { string } | { [string]: (...any) -> boolean }
@@ -830,7 +836,7 @@ emits: { string } | { [string]: (...any) -> boolean }
 
 > [!NOTE]
 > In Studio, emitting an undeclared event warns. After the component unmounts, `emit` does
-> nothing, as in Vue.
+> nothing, just like in Vue.
 
 ### Example
 
@@ -871,7 +877,7 @@ h(ItemRow, {
 
 ## components
 
-The components this one uses, so its render can name them: `h("ItemRow", ...)`.
+The components this one uses, so its render can refer to them by name: `h("ItemRow", ...)`.
 
 ```lua signature
 components: { [string]: Component }
@@ -907,8 +913,8 @@ local Card = Rivue.defineComponent({
 
 ## styles
 
-Style classes only this component uses, applied with the [`class`](render-function.md#element-props)
-prop. They win over app-wide styles.
+Style classes that only this component uses, applied with the
+[`class`](render-function.md#element-props) prop. They win over app-wide styles.
 
 ```lua signature
 styles: { [className: string]: { [prop: string]: any } }
@@ -941,7 +947,7 @@ local Alert = Rivue.defineComponent({
 
 ## Setup context
 
-The second argument of `setup()`, also readable from `ctx` in render.
+The second argument of `setup()`. You can read it from `ctx` in render too.
 
 ```lua signature
 type SetupContext = {

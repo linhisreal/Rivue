@@ -2,20 +2,25 @@
 
 # 15. Performance in depth
 
-[Chapter 9](09-performance-and-debugging.md#performance) covered the usual fixes. This chapter
-covers where render time goes, how to see what re-renders, and what to do about it.
+Squeeze every last frame out of a busy screen. [Chapter 9](09-performance-and-debugging.md#performance)
+covered the usual fixes, so this chapter goes deeper: where render time goes, how to see what
+re-renders, and what to do about it.
 
 ## Where the time goes
 
-A state change costs two things: running the render functions that read it, and diffing their
-result against the Instances. Rivue writes only the properties that changed, so the engine side
-stays small. What you control is how often renders run and how much each one does.
+A state change costs two things:
+
+1. Running the render functions that read it.
+2. Diffing their result against the Instances.
+
+Rivue only writes the properties that changed, so the engine side stays small. What you control is
+how often renders run, and how much work each one does.
 
 ## Keep fast-changing reads small
 
-Only components whose render read a changed value re-render, and children whose props didn't
-change are skipped. A value that changes ten times a second, like ping, should be read in the
-smallest component that shows it:
+Only components whose render read a changed value re-render, and children whose props didn't change
+are skipped. So a value that changes ten times a second, like ping, should be read in the smallest
+component that shows it:
 
 ![moving a fast-changing read into a small component](../assets/diagrams/rerender-split.webp)
 
@@ -34,8 +39,8 @@ h(PingLabel)
 
 ### Or bind the one property
 
-When the value feeds a single property, bind that property instead of adding a component.
-`Rivue.bind` gives the property its own small effect, so a change writes the label's `Text` and
+When the value only feeds a single property, bind that property instead of adding a component.
+`Rivue.bind` gives the property its own tiny effect, so a change writes the label's `Text` and
 nothing re-renders, not even the component that drew it:
 
 ![a value read in render versus a bound property](../assets/diagrams/bindings.webp)
@@ -49,24 +54,27 @@ h("TextLabel", {
 })
 ```
 
-A ref works too, with no `bind()`: `TextTransparency = fadeRef`. Bindings suit anything that
-changes many times a second, like timers, springs and bars. For a value that changes now and
-then, reading it in render is simpler and fast enough.
+A ref works too, no `bind()` needed: `TextTransparency = fadeRef`.
+
+Bindings are great for anything that changes many times a second, like timers, springs and bars.
+For a value that only changes now and then, reading it in render is simpler and plenty fast.
 
 ## Finding what re-renders
 
 The [DevTools](../DEVTOOLS.md) Perf tab records renders while you play: which components rendered,
-how often, why, and the slowest updates. For frame-level detail, set
-`app.config.performance = true` before mounting. Each component's setup, render and patch then
-shows up in the MicroProfiler (Ctrl+F6) as `Rivue <Name> render` and so on.
+how often, why, and the slowest updates.
+
+For frame-level detail, set `app.config.performance = true` before mounting. Each component's
+setup, render and patch then shows up in the MicroProfiler (Ctrl+F6) as `Rivue <Name> render` and
+so on.
 
 In code, `onRenderTriggered` and `app:printTree()` from
-[chapter 9](09-performance-and-debugging.md#debugging) still work. `Rivue.onRenderTracked(fn)`
-lists every value a render read, which is everything that can make it re-render.
+[chapter 9](09-performance-and-debugging.md#debugging) still work. `Rivue.onRenderTracked(fn)` lists
+every value a render read, which is everything that could possibly make it re-render.
 
 ## memo and throttle
 
-`memo` skips an element and everything under it while the listed values stay the same:
+`memo` skips an element and everything under it, for as long as the listed values stay the same:
 
 ```lua
 Rivue.hFor(ctx.items, function(item)
@@ -80,9 +88,10 @@ Rivue.hFor(ctx.items, function(item)
 end)
 ```
 
-A value missing from the list won't update the row, so list everything it renders from.
+> [!WARNING]
+> A value missing from the list won't update the row, so list everything it renders from.
 
-For sources that change every frame, throttle the writes to the ref, and the render follows:
+For sources that change every frame, throttle the writes to the ref, and the render will follow:
 
 ```lua
 setup = function()
@@ -102,7 +111,7 @@ end,
 
 ## Long lists and many Instances
 
-`Rivue.VirtualList` creates only the rows on screen, so 5,000 items cost about as much as 20. It
+`Rivue.VirtualList` only creates the rows on screen, so 5,000 items cost about as much as 20. It
 takes the items, a fixed `itemSize`, a `key` function and a `render` function per item, and
 `columns` turns it into a grid:
 
@@ -125,16 +134,17 @@ h(Rivue.VirtualList, {
 For a feed that loads more as the player scrolls, `Rivue.useScroll(frameRef, { onReachEnd = fn })`
 calls `fn` near the bottom.
 
-UI that creates and removes Instances all the time, like damage numbers, can reuse them instead:
+UI that creates and removes Instances all the time, like damage numbers, can reuse them instead.
 `createApp(App, { usePool = true })` resets removed Instances and hands them out again. See
 [Pooling options](../api/application.md#pooling-options).
 
 ## What Rivue already does for you
 
-Some things look expensive but aren't, so there's no need to work around them. A new `onClick` closure on
-every render is swapped into the existing connection rather than reconnected. Adding, removing or
-moving a row writes one `LayoutOrder`, however long the list. And many writes in a row are
-batched, so each affected component renders once, parents first.
+Some things look expensive but aren't, so don't bother working around them:
+
+* A new `onClick` closure on every render: swapped into the existing connection, never reconnected.
+* Adding, removing or moving a row: writes one `LayoutOrder`, however long the list is.
+* Many writes in a row: batched, so each affected component renders once, parents first.
 
 ---
 

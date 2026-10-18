@@ -2,16 +2,18 @@
 
 # Installation
 
-RivueUI is a ModuleScript with a `runtime` folder inside. It goes in `ReplicatedStorage`, with the
-optional packages next to it.
+Getting Rivue into your game takes about a minute. RivueUI is a single ModuleScript with a
+`runtime` folder inside, and it lives in `ReplicatedStorage`, with any optional packages sitting
+right next to it.
 
 ## Add the package
 
-Pick one.
+There are four ways to do it, so pick whichever fits how you already work.
 
 ### Wally
 
-Add the packages to `wally.toml`, then run `wally install`.
+1. Add the packages to `wally.toml`.
+2. Run `wally install`.
 
 ```toml [wally.toml]
 [dependencies]
@@ -26,11 +28,12 @@ RivueRouter = "linhisreal/rivue-router@0.3.0-beta.2" # optional, screens and his
 pesde add linhisreal/rivue_ui
 ```
 
-Add `linhisreal/rivue_remote` or `linhisreal/rivue_router` the same way if you want them.
+Want `linhisreal/rivue_remote` or `linhisreal/rivue_router` too? Add them the same way.
 
 ### Rojo
 
-Add this repo as a git submodule and point your project at the package:
+1. Add this repo as a git submodule.
+2. Point your project file at the package.
 
 ```sh
 git submodule add https://github.com/linhisreal/Rivue vendor/Rivue
@@ -44,20 +47,27 @@ git submodule add https://github.com/linhisreal/Rivue vendor/Rivue
 
 ### Studio
 
-Download `RivueUI.rbxm` from the [latest release](https://github.com/linhisreal/Rivue/releases/latest)
-and drag it into `ReplicatedStorage`. The release also has `RivueUI.min.rbxm` (no comments),
-`RivueRemote.rbxm`, `RivueRouter.rbxm`, and the `RivueDevTools.rbxm` plugin.
+No tooling? No problem.
+
+1. Download `RivueUI.rbxm` from the [latest release](https://github.com/linhisreal/Rivue/releases/latest).
+2. Drag it into `ReplicatedStorage`.
+
+The release also has `RivueUI.min.rbxm` (the same thing without comments), `RivueRemote.rbxm`,
+`RivueRouter.rbxm`, and the `RivueDevTools.rbxm` plugin.
 
 ## Check it loads
 
-Add a LocalScript to `StarterPlayerScripts` and press Play. The Output window should show the
-version you installed.
+1. Add a LocalScript to `StarterPlayerScripts`.
+2. Paste the code below and press Play.
+3. Look in the Output window for the version you installed.
 
 ```lua [LocalScript]
 local Rivue = require(game.ReplicatedStorage.RivueUI)
 print(Rivue.version)
 ```
 
+If a version number shows up, you're done!
+
 ## Build something
 
-[Chapter 1](guide/01-introduction.md) puts a first component on screen.
+Now for the fun part. [Chapter 1](guide/01-introduction.md) puts your first component on screen.

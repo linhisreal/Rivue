@@ -4,7 +4,8 @@
 
 **Learn it:** [Guide 4: Components](../guide/04-components.md) · [Guide 7: Effects and animation](../guide/07-effects-and-animation.md)
 
-Functions that run your code at points in a component's life. Examples assume:
+Run your own code at set points in a component's life, from the first render to the moment it's
+removed. Examples assume:
 
 ```lua
 local Rivue = require(game.ReplicatedStorage.RivueUI)
@@ -12,7 +13,7 @@ local h = Rivue.h
 ```
 
 > [!WARNING]
-> Register hooks in a component's `setup()`. Calling one anywhere else errors.
+> Register hooks in a component's `setup()`. Calling one anywhere else errors, no exceptions.
 
 ---
 
@@ -20,8 +21,9 @@ local h = Rivue.h
 
 _setup() only_
 
-Runs once the component's Instances and all its descendants are created and parented. The place for
-anything that needs real Instances: reading `AbsoluteSize`, focusing, starting a tween.
+Runs once the component's Instances, and all its descendants, are created and parented. It's the
+place for anything that needs real Instances, like reading `AbsoluteSize`, focusing, or starting a
+tween.
 
 ```lua signature
 function onMounted(callback: () -> ())
@@ -60,7 +62,7 @@ local SearchBar = Rivue.defineComponent({
 
 _setup() only_
 
-Runs after the component re-rendered because its state changed. The Instances are already
+Runs after the component re-rendered because its state changed. By then, the Instances are already
 updated.
 
 ```lua signature
@@ -72,8 +74,8 @@ function onUpdated(callback: () -> ())
 | `callback` | `() -> ()` | | runs after each re-render |
 
 > [!WARNING]
-> Changing the component's state here can loop. To react to one value, use
-> [`watch()`](reactivity-core.md#watch) with `flush = "post"`.
+> Changing the component's state here can loop forever. To react to one value, use
+> [`watch()`](reactivity-core.md#watch) with `flush = "post"` instead.
 
 ### Example
 
@@ -110,7 +112,7 @@ local Chat = Rivue.defineComponent({
 
 _setup() only_
 
-Runs after the component is removed. The place to disconnect connections and stop anything you
+Runs after the component is removed. It's the place to disconnect connections and stop anything you
 started yourself.
 
 ```lua signature
@@ -123,7 +125,7 @@ function onUnmounted(callback: () -> ())
 
 > [!NOTE]
 > Watchers, computeds, `onHeartbeat` connections and jobs from `setup()` stop on their own.
-> Connections, threads and tags you made yourself don't.
+> Connections, threads and tags you made yourself don't, so clean those up here.
 
 ### Example
 
@@ -169,7 +171,7 @@ local DamageFlash = Rivue.defineComponent({
 
 _setup() only_
 
-Runs right before the first render. The component has its state but no Instances yet.
+Runs right before the first render. The component has its state by now, but no Instances yet.
 
 ```lua signature
 function onBeforeMount(callback: () -> ())
@@ -203,8 +205,8 @@ local VolumeSlider = Rivue.defineComponent({
 
 _setup() only_
 
-Runs right before a re-render, while the Instances still show the old state. State changed here
-shows up in that same render, as in Vue.
+Runs right before a re-render, while the Instances still show the old state. Any state you change
+here shows up in that same render, just like in Vue.
 
 ```lua signature
 function onBeforeUpdate(callback: () -> ())
@@ -216,7 +218,7 @@ function onBeforeUpdate(callback: () -> ())
 
 ### Example
 
-Remembering whether the player had scrolled up, before new messages arrive:
+Here it remembers whether the player had scrolled up, before new messages arrive:
 
 ```lua
 local ChatLog = Rivue.defineComponent({
@@ -290,7 +292,7 @@ local NoteEditor = Rivue.defineComponent({
 _setup() only_
 
 Catches errors from components below this one, so one broken widget can show a fallback instead of
-breaking the whole screen. [`ErrorBoundary`](builtins.md#errorboundary) is built on it.
+taking the whole screen down with it. [`ErrorBoundary`](builtins.md#errorboundary) is built on it.
 
 ```lua signature
 function onErrorCaptured(callback: (err: string, instance: ComponentInstance, info: string) -> boolean?)
@@ -343,8 +345,8 @@ h(Boundary, nil, { h(ShopPanel) })
 
 _setup() only_
 
-For components inside [`KeepAlive`](builtins.md#keepalive): runs when the component is shown, the
-first time and every time it comes back. Refresh data here.
+For components inside [`KeepAlive`](builtins.md#keepalive). Runs when the component is shown, the
+first time and every time it comes back, so it's a good spot to refresh data.
 
 ```lua signature
 function onActivated(callback: () -> ())
@@ -384,8 +386,8 @@ local InventoryTab = Rivue.defineComponent({
 
 _setup() only_
 
-For components inside [`KeepAlive`](builtins.md#keepalive): runs when the component is hidden but
-kept alive. Pause timers and sounds here.
+For components inside [`KeepAlive`](builtins.md#keepalive). Runs when the component is hidden but
+kept alive, so it's a good spot to pause timers and sounds.
 
 ```lua signature
 function onDeactivated(callback: () -> ())
@@ -396,8 +398,8 @@ function onDeactivated(callback: () -> ())
 | `callback` | `() -> ()` | | runs each time it's hidden |
 
 > [!NOTE]
-> A kept-alive component's watchers and `onHeartbeat` connections keep running while it's hidden.
-> Pause expensive work here yourself.
+> A kept-alive component's watchers and `onHeartbeat` connections keep running while it's hidden,
+> so pause expensive work here yourself.
 
 ### Example
 
@@ -433,7 +435,7 @@ local ItemPreview = Rivue.defineComponent({
 _setup() only_
 
 A debugging hook that reports every piece of state the component's render read, which is
-everything that can make it re-render.
+everything that could possibly make it re-render.
 
 ```lua signature
 function onRenderTracked(callback: (event: DebuggerEvent) -> ())
@@ -463,7 +465,7 @@ local HealthBar = Rivue.defineComponent({
 
 ### Details
 
-- Add it while debugging only. When no component uses these two hooks, tracking costs nothing
+- Only add it while debugging. When no component uses these two hooks, tracking costs nothing
   extra.
 
 ---
@@ -472,7 +474,7 @@ local HealthBar = Rivue.defineComponent({
 
 _setup() only_
 
-A debugging hook that reports which change made the component re-render.
+A debugging hook that tells you which change made the component re-render.
 
 ```lua signature
 function onRenderTriggered(callback: (event: DebuggerEvent) -> ())
@@ -507,7 +509,7 @@ local Scoreboard = Rivue.defineComponent({
 _setup() only_
 
 Runs code at a step of the component's enter or leave animation, like playing a sound once a panel
-has opened.
+has finished opening.
 
 ```lua signature
 function onTransition(

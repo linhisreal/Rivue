@@ -4,7 +4,8 @@
 
 **Learn it:** [Guide 3: Describing UI](../guide/03-describing-ui.md) · [Guide 6: Styling and layout](../guide/06-styling-and-layout.md)
 
-Rivue has no templates: components return a tree of vnodes built with `h()`. Examples assume:
+Describe your UI in plain Luau. Rivue has no templates, so components return a tree of vnodes built
+with `h()`. Examples assume:
 
 ```lua
 local Rivue = require(game.ReplicatedStorage.RivueUI)
@@ -15,8 +16,8 @@ local h = Rivue.h
 
 ## h()
 
-Describes one Instance or component, with its props and children. Every render is built from these
-calls.
+Describes one Instance or component, with its props and children. Every render you'll ever write
+is built from these calls.
 
 ```lua signature
 function h(type: VNodeType, props: Props?, children: Children?): VNode
@@ -31,7 +32,7 @@ function h(type: VNodeType, props: Props?, children: Children?): VNode
 **Returns** a `VNode`.
 
 > [!NOTE]
-> An unknown ClassName warns and renders a Frame instead.
+> An unknown ClassName warns, and renders a Frame instead.
 
 ### Example
 
@@ -72,7 +73,7 @@ h(Badge, { text = "NEW" })
 
 ## Element props
 
-Everything an element's props table can hold.
+Everything an element's props table can hold, in one place.
 
 | Prop | Type | Default | Description |
 |---|---|---|---|
@@ -104,8 +105,8 @@ Everything an element's props table can hold.
 | `sizeLimit` | `{ min: Vector2?, max: Vector2? }` | | creates a `UISizeConstraint` |
 | `textSizeLimit` | `{ min: number?, max: number? }` | | creates a `UITextSizeConstraint`, for `TextScaled` text |
 
-Any Instance property or Rivue prop can also take a ref or a [`bind()`](#bind), to update without
-re-rendering.
+Any Instance property or Rivue prop can also take a ref or a [`bind()`](#bind), so it updates
+without a re-render.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -119,8 +120,8 @@ re-rendering.
 | `layout.grid` | `UDim2` | | a `UIGridLayout` with this cell size |
 
 > [!NOTE]
-> An error in an event handler is caught and reported with the component it came from, so it
-> doesn't stop other handlers.
+> An error in an event handler is caught and reported along with the component it came from, so it
+> can't stop the other handlers.
 
 ### Example
 
@@ -166,8 +167,8 @@ h("Frame", { Size = UDim2.new(1, 0, 0, 40), layout = { direction = "horizontal",
 
 ## bind()
 
-Ties one property to state, so Rivue updates that property alone instead of re-rendering the
-component. Meant for values that change many times a second, like a countdown or a health bar.
+Ties one property to state, so Rivue updates that property alone instead of re-rendering the whole
+component. It's meant for values that change many times a second, like a countdown or a health bar.
 
 ![a value read in render versus a bound property](../assets/diagrams/bindings.webp)
 
@@ -219,8 +220,8 @@ local RoundTimer = Rivue.defineComponent({
 
 ## Fragment
 
-Groups several elements without an Instance around them, for components that return more than
-one root.
+Groups several elements without an Instance around them, for components that return more than one
+root.
 
 ```lua signature
 Rivue.Fragment: FragmentType
@@ -245,8 +246,8 @@ h(Rivue.Fragment, nil, {
 
 ## hIf()
 
-Includes an element only when a condition is true: a shorter `if cond then h(...) else nil` inside
-a children list.
+Includes an element only when a condition is true. It's just a shorter
+`if cond then h(...) else nil` inside a children list.
 
 ```lua signature
 function hIf(condition: boolean, vnode: VNode?): VNode?
@@ -258,7 +259,7 @@ function hIf(condition: boolean, vnode: VNode?): VNode?
 | `vnode` | `VNode?` | | the element |
 
 > [!NOTE]
-> The vnode is built either way. When building it is expensive, use an `if` expression.
+> The vnode is built either way. When building it is expensive, use an `if` expression instead.
 
 ### Example
 
@@ -275,8 +276,8 @@ h("Frame", nil, {
 
 ## hFor()
 
-One element per list item. Works with plain and reactive lists, and the result goes straight into a
-children list.
+Makes one element per list item. It works with plain and reactive lists, and the result goes
+straight into a children list.
 
 ```lua signature
 function hFor<T>(list: { T }, mapper: (item: T, index: number) -> VNode?): { VNode }
@@ -311,8 +312,8 @@ h("ScrollingFrame", nil, {
 
 ## mergeProps()
 
-Combines props tables into one, chaining event handlers so both run. Safe for wrapper components
-that add their own handlers.
+Combines props tables into one, chaining event handlers so both of them run. It's safe for wrapper
+components that add their own handlers.
 
 ```lua signature
 function mergeProps(...: Props?): Props
@@ -350,8 +351,8 @@ h("TextButton", merged)
 
 ## cloneVNode()
 
-Copies an element description, optionally with extra props. For wrapper components that adjust the
-children they were given.
+Copies an element description, with extra props if you like. Useful for wrapper components that
+adjust the children they were given.
 
 ```lua signature
 function cloneVNode(vnode: VNode, extraProps: Props?): VNode
@@ -383,7 +384,7 @@ h(Highlight, nil, { h("ImageButton", { Size = UDim2.fromOffset(64, 64) }) })
 
 ## isVNode()
 
-Whether a value is an element description made by `h()`.
+Checks whether a value is an element description made by `h()`.
 
 ```lua signature
 function isVNode(value: unknown): boolean
@@ -405,7 +406,8 @@ print(Rivue.isVNode({ type = "Frame" })) -- false
 ## resolveComponent()
 
 Looks up a component registered with [`app:component()`](application.md#appcomponent) or the
-current component's `components` option. You rarely need it: `h("Name")` resolves names itself.
+current component's `components` option. You'll rarely need it, since `h("Name")` resolves names
+by itself.
 
 ```lua signature
 function resolveComponent(name: string): ComponentDef?
@@ -440,8 +442,8 @@ local Toolbar = Rivue.defineComponent({
 
 ## Function components
 
-A function from props to UI, with no state and no hooks. Use one for small display pieces like a
-badge or an icon.
+A plain function from props to UI, with no state and no hooks. Use one for small display pieces,
+like a badge or an icon.
 
 ```lua signature
 type FunctionalComponent = (props: Props) -> VNode?

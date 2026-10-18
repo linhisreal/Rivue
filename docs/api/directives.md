@@ -4,9 +4,9 @@
 
 **Learn it:** [Guide 5: Forms and input](../guide/05-forms-and-input.md)
 
-Reusable behaviour attached to an element. Turn one on with a `v` prop named after the directive in
-camelCase: `vFocus = true` applies the `focus` directive, and `vClickOutside = fn` applies
-`click-outside`. Examples assume:
+Small reusable behaviours you can attach to any element. Turn one on with a `v` prop named after the
+directive in camelCase: `vFocus = true` applies the `focus` directive, and `vClickOutside = fn`
+applies `click-outside`. Examples assume:
 
 ```lua
 local Rivue = require(game.ReplicatedStorage.RivueUI)
@@ -17,8 +17,8 @@ local h = Rivue.h
 
 ## vShow
 
-Shows or hides an element by setting `Visible`, without destroying it. Cheaper than removing and
-creating again something you toggle often.
+Shows or hides an element by setting `Visible`, without destroying it. For something you toggle a
+lot, it's much cheaper than removing it and creating it again.
 
 ```lua signature
 vShow: boolean
@@ -40,15 +40,15 @@ h("Frame", { vShow = open.value })
 
 ## vFocus
 
-Focuses a TextBox when the value turns on, like a search box that's ready to type in when a menu
-opens.
+Focuses a TextBox when the value turns on. Perfect for a search box that's ready to type in the
+moment a menu opens.
 
 ```lua signature
 vFocus: boolean
 ```
 
 > [!NOTE]
-> It only works on a TextBox. On anything else it does nothing.
+> It only works on a TextBox. On anything else, it quietly does nothing.
 
 ### Example
 
@@ -100,15 +100,15 @@ h("Frame", nil, {
 
 ## vClickOutside
 
-Calls a function when the player clicks or taps anywhere outside the element. The usual way to close
-dropdowns, popups and context menus.
+Calls a function when the player clicks or taps anywhere outside the element. It's the usual way to
+close dropdowns, popups and context menus.
 
 ```lua signature
 vClickOutside: () -> ()
 ```
 
 > [!NOTE]
-> An error in the function is caught and warned, so it doesn't break input handling.
+> An error in the function is caught and warned, so it can't break input handling.
 
 ### Example
 
@@ -134,7 +134,7 @@ h("Frame", {
 
 ## vDrag
 
-Lets the player drag an element with the mouse or a finger.
+Lets the player drag an element around with the mouse or a finger.
 
 ```lua signature
 vDrag: boolean
@@ -157,7 +157,8 @@ h("Frame", { Size = UDim2.fromOffset(200, 120), vDrag = not locked.value })
 
 ## vPreload
 
-Starts loading images and sounds as soon as the element appears, so they're ready when shown.
+Starts loading images and sounds as soon as the element appears, so they're ready by the time
+they're shown.
 
 ```lua signature
 vPreload: number | string | { number | string }
@@ -177,7 +178,7 @@ h("Frame", { vPreload = { 1234567, 7654321 } }, {
 
 ## vFadeIn
 
-Fades an element and everything inside it in from fully transparent, once it's on screen.
+Fades an element, and everything inside it, in from fully transparent once it's on screen.
 
 ```lua signature
 vFadeIn: { duration: number?, delay: number?, renderWait: number?, waitForLoad: boolean? }
@@ -207,7 +208,7 @@ h("Frame", { vFadeIn = { duration = 0.3, renderWait = 0 } }, {
 
 ## directives.register()
 
-Registers your own directive, which any element can then turn on with a `v` prop, like
+Registers a directive of your own, which any element can then turn on with a `v` prop, like
 `vTooltip = "Buy"`.
 
 ```lua signature
@@ -281,8 +282,8 @@ end
 
 ## vModelText()
 
-The props that bind a TextBox's `Text` to a ref, with optional debouncing. For a plain binding, the
-[`model`](render-function.md#element-props) prop is shorter.
+Gives you the props that bind a TextBox's `Text` to a ref, with optional debouncing. For a plain
+binding, the [`model`](render-function.md#element-props) prop is shorter.
 
 ```lua signature
 function vModelText(ref: Ref<string>, options: { debounce: number? }?): { Text: string, onTextChanged: (text: string) -> () }
@@ -309,8 +310,8 @@ h("TextBox", Rivue.mergeProps(Rivue.vModelText(query, { debounce = 300 }), {
 
 ## vModelProp()
 
-The props that bind any property to a ref: the value, plus a handler that writes the ref when the
-property changes.
+Gives you the props that bind any property to a ref: the value, plus a handler that writes the ref
+whenever the property changes.
 
 ```lua signature
 function vModelProp<T>(ref: Ref<T>, propName: string, eventName: string?): Props

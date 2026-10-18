@@ -2,26 +2,26 @@
 
 # 14. Organising state
 
-This chapter is about where state should live. It then builds a complete store, keeps a client copy
-of data the server owns, and makes purchases feel instant.
+Decide where each piece of state should live, then build a complete store. Along the way you'll keep
+a client copy of data the server owns, and make purchases feel instant.
 
 ## Where state lives
 
 ```mermaid
 flowchart TD
-    Q{"Who needs this state?"} -->|"one component"| L["A ref in that component's setup()"]
+    Q{"Who needs<br/>this state?"}:::start -->|"one component"| L["A ref in that component's setup()"]
     Q -->|"a component and the components inside it"| P["provide / inject"]
     Q -->|"components in different parts of the UI"| S["A store module"]
     Q -->|"the server decides it"| SV["The server sends it,<br/>a store keeps the client copy"]
 ```
 
-Start local. Move state up only when a second component needs it.
+Start local, always. Only move state up once a second component actually needs it.
 
 ## A store module
 
-[Chapter 8](08-state-and-server.md#game-wide-state-a-store-module) introduced stores. This one adds
-derived state that outlives any component. Components only read it, and only the store's own
-functions write:
+[Chapter 8](08-state-and-server.md#game-wide-state-a-store-module) introduced stores, and this one
+adds derived state that outlives any component. Components only ever read it, and only the store's
+own functions write to it:
 
 ![a store module](../assets/diagrams/store-flow.webp)
 
@@ -70,7 +70,7 @@ end,
 
 ## Server-owned data
 
-Pick by the shape of the data:
+Which tool to use depends on the shape of the data:
 
 | Data | Server | Client |
 |---|---|---|
@@ -78,9 +78,10 @@ Pick by the shape of the data:
 | a value or table the server replaces | `Remote.state("round", ...)`, then `set` or `setFor` | `Remote.useState("round")` or `Remote.getState` |
 | a list that changes item by item | `Remote.handle` to list it, `Remote.send` for each change | request once, then apply the pushed changes |
 
-The first two need no extra code: the client value follows the server's, and players who join late
-get the current one ([chapter 8](08-state-and-server.md#when-the-server-has-news)). A long list is
-cheaper to send as changes. Load it once, then apply what the server pushes:
+The first two need no extra code at all. The client value follows the server's, and players who join
+late still get the current one ([chapter 8](08-state-and-server.md#when-the-server-has-news)).
+
+A long list is cheaper to send as changes. Load it once, then apply whatever the server pushes:
 
 ```lua
 -- Client, in the store
@@ -103,13 +104,13 @@ end)
 Remote.send(player, "inventory:added", itemId)
 ```
 
-`Remote.use` runs a check before every action on the server, such as "has this player's data
-loaded yet". See [RivueRemote](../api/remote.md).
+`Remote.use` runs a check before every action on the server, like "has this player's data loaded
+yet?". See [RivueRemote](../api/remote.md) for more.
 
 ## Optimistic updates
 
-Waiting for the server makes a buy button feel slow. Apply the change right away and roll it back
-if the server refuses:
+Waiting for the server makes a buy button feel sluggish. Instead, apply the change right away, and
+roll it back if the server says no:
 
 ![optimistic update](../assets/diagrams/optimistic-update.webp)
 
@@ -150,10 +151,13 @@ end,
 
 ## Large data
 
-Data you replace as a whole, like a page of results or a leaderboard, belongs in a `shallowRef`,
-which doesn't make its contents reactive. Mark tables that should never be reactive (Instances,
-class objects, static config) with `markRaw`. For thousands of rows, use
-[`VirtualList`](../api/builtins.md#virtuallist).
+Big data needs a little care, or tracking it costs more than it's worth:
+
+* Data you replace as a whole, like a page of results or a leaderboard: put it in a `shallowRef`,
+  which doesn't make its contents reactive.
+* Tables that should never be reactive (Instances, class objects, static config): mark them with
+  `markRaw`.
+* Thousands of rows: use [`VirtualList`](../api/builtins.md#virtuallist).
 
 ---
 

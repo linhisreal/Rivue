@@ -2,10 +2,16 @@
 
 # Architecture
 
+How Rivue works under the hood: where each piece lives, how state changes reach the screen, and
+the odd engine limits we had to work around along the way.
+
 > [!NOTE]
-> This page is for people changing Rivue itself. To use Rivue, see the [API reference](API.md).
+> This page is for people changing Rivue itself. If you just want to use it, the
+> [API reference](API.md) is what you're after.
 
 ## Packages
+
+Four packages, and only one of them depends on another.
 
 | Package | Source | Depends on |
 |---|---|---|
@@ -39,8 +45,8 @@ utils.luau          debounce, throttle, helpers
 debug.luau          logging, inspect, invariants
 ```
 
-Requires go one way. Arrows point from a module to the ones that require it (`debug`, `types` and
-implied edges are left out).
+Requires only ever go one way. Arrows point from a module to the ones that require it (`debug`,
+`types` and implied edges are left out so the graph stays readable).
 
 ![RivueUI's modules and which ones require which](assets/diagrams/module-graph.webp)
 
@@ -50,9 +56,13 @@ implied edges are left out).
 
 ## Reactivity
 
-`reactive(t)` returns an empty proxy whose metatable forwards to the raw table. `__index` tracks,
-`__newindex` triggers, and `__iter`/`__len` track shape. Raw tables and proxies are cached in
-weak-keyed maps, one proxy per table.
+`reactive(t)` returns an empty proxy whose metatable forwards to the raw table. From there:
+
+* `__index`: tracks the read.
+* `__newindex`: triggers whatever read it.
+* `__iter` and `__len`: track the table's shape.
+
+Raw tables and proxies are cached in weak-keyed maps, so there's only ever one proxy per table.
 
 Dependencies live in `depMap[target][key]`:
 
@@ -80,21 +90,25 @@ sequenceDiagram
 - Each component's `setup` runs in its own detached scope, stopped on unmount or if `setup` errors.
 
 > [!WARNING]
-> Computed getters run in `pcall` only up to 16 computeds deep. Luau's limit of about 200 nested C
-> calls broke long chains, so keep that guard if you touch `computed`.
+> Computed getters only run in `pcall` up to 16 computeds deep. Luau's limit of about 200 nested C
+> calls broke long chains (trust us, we found out the hard way), so keep that guard if you touch
+> `computed`.
 
 ## Errors
 
-`handleError` walks up the parents calling `onErrorCaptured` until one returns `false`, then
-`app.config.errorHandler`, then warns.
+When something throws, `handleError` walks up the parents calling `onErrorCaptured` until one
+returns `false`. If nobody handles it, `app.config.errorHandler` gets a turn, and if that's missing
+too, it warns.
 
 ![Where render, event handler and watcher errors go](assets/diagrams/error-flow.webp)
 
-Event handlers remember the component that patched them, and watchers the component whose `setup`
-created them. `component.luau` gives `reactivity.luau` a reporter, since reactivity can't require
-it. Watchers outside components only warn.
+Event handlers remember the component that patched them, and watchers remember the component whose
+`setup` created them. Reactivity can't require `component.luau`, so `component.luau` hands
+`reactivity.luau` a reporter instead. Watchers outside any component just warn.
 
 ## Scheduler
+
+Three queues, each with its own job:
 
 - **Micro queue:** `queueJob`/`queueEffect`, deduped, flushed on `task.defer`. Jobs queued during
   a flush wait for the next.
@@ -116,8 +130,8 @@ flowchart LR
 
 > [!WARNING]
 > Roblox silently drops `task.defer` past 80 nested levels, and `pcall` can't catch it. The
-> scheduler counts its depth and moves work to the next Heartbeat past 60, so new deferred work
-> should go through the scheduler, not `task.defer` directly.
+> scheduler counts its own depth and moves work to the next Heartbeat past 60, so any new deferred
+> work should go through the scheduler, never `task.defer` directly.
 
 ## Rendering
 
@@ -127,7 +141,8 @@ flowchart LR
 { type, props, children, slots?, key, _uid, _owner? }
 ```
 
-Fields the renderer adds while mounted, moved to the new vnode on patch:
+While a vnode is mounted, the renderer adds a few fields of its own, and moves them to the new
+vnode on every patch:
 
 | Field | Holds |
 |-------|-------|
@@ -164,7 +179,7 @@ flowchart TD
 
 ### Elements
 
-`setProp` order:
+`setProp` tries each of these in order, and stops at the first one that fits:
 
 1. `__directives`
 2. `on*`: alias (`onClick`), event, then property changed signal. Cached per ClassName.
@@ -184,15 +199,16 @@ flowchart TD
 
 #### LayoutOrder
 
-After children patch under a `layout` prop or UI*Layout, `syncLayoutOrder` keeps the longest
-increasing run and fills gaps for the rest. Values start 64 apart and renumber only when a gap
-runs out, so single moves write one value.
+After children patch under a `layout` prop or a UI*Layout, `syncLayoutOrder` keeps the longest
+increasing run and slots the rest into the gaps. Values start 64 apart and only renumber when a gap
+runs out, so moving one item usually writes just one value.
 
 ![Removing B and inserting X after C writes one LayoutOrder value](assets/diagrams/layout-order.webp)
 
 > [!IMPORTANT]
-> Engine calls cost far more than Luau, so the renderer avoids Instance reads, writes and `IsA`
-> where it can. `tests/offline/Performance.test.luau` fails if the engine call count goes up.
+> Engine calls cost far more than plain Luau, so the renderer avoids Instance reads, writes and
+> `IsA` wherever it can. `tests/offline/Performance.test.luau` fails the moment the engine call
+> count goes up.
 
 ### Unmounting
 
@@ -214,8 +230,8 @@ runs out, so single moves write one value.
 
 ## RivueRemote
 
-Requests are `{ action, id, payload }` on one RemoteEvent, replies go to that player on another.
-`fire()` has no id.
+Requests are `{ action, id, payload }` on one RemoteEvent, and replies go back to that player on
+another. `fire()` doesn't expect a reply, so it has no id.
 
 ![The checks a request goes through on the server, and the error each one returns](assets/diagrams/remote-request.webp)
 
@@ -241,12 +257,16 @@ Requests are `{ action, id, payload }` on one RemoteEvent, replies go to that pl
 
 ## DevTools channel
 
-With `app.config.devtools`, `app:mount()` adds a `RivueDevTools` Configuration tagged
-`RivueDevToolsChannel`. `Rivue._devtools.event()` appends to its `RivueTimeline` attribute (last 50,
-with sequence numbers), and `route()` sets `RivueRoute`.
+With `app.config.devtools` on, `app:mount()` adds a `RivueDevTools` Configuration tagged
+`RivueDevToolsChannel`. From there:
+
+* `Rivue._devtools.event()`: appends to its `RivueTimeline` attribute (the last 50, with sequence
+  numbers).
+* `Rivue._devtools.route()`: sets `RivueRoute`.
 
 > [!NOTE]
-> Both return immediately when no app has devtools on, so call sites don't need their own check.
+> Both return straight away when no app has devtools on, so call sites don't need a check of their
+> own.
 
 ## Tests
 
@@ -256,9 +276,10 @@ with sequence numbers), and `route()` sets `RivueRoute`.
 | Lune | `lune run test` |
 | Roblox server | `lune run cloud-test` ([setup](RELEASING.md#run-the-tests-in-roblox)) |
 
-Lune bundles each suite with `tests/offline/prelude.luau`, a fake Roblox: stub Instances, a
-virtual clock, service stand-ins and the 80-level `task.defer` limit. Extend it when a test needs
-more. Suites share their assertions through `tests/support/TestSupport.luau`.
+Lune bundles each suite with `tests/offline/prelude.luau`, which is basically a tiny fake Roblox:
+stub Instances, a virtual clock, service stand-ins, and even the 80-level `task.defer` limit.
+Extend it whenever a test needs more. Suites share their assertions through
+`tests/support/TestSupport.luau`.
 
 > [!TIP]
-> Start a bug fix with a test that fails, then make it pass.
+> Start every bug fix with a test that fails, then make it pass. Future you will be grateful.

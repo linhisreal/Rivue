@@ -4,7 +4,8 @@
 
 **Learn it:** [Guide 2: State](../guide/02-state.md) · [Guide 7: Effects and animation](../guide/07-effects-and-animation.md)
 
-State, derived values and watchers. Examples assume:
+State, values derived from it, and code that runs when it changes. Pretty much everything else in
+Rivue sits on top of this page. Examples assume:
 
 ```lua
 local Rivue = require(game.ReplicatedStorage.RivueUI)
@@ -15,8 +16,8 @@ local h = Rivue.h
 
 ## ref()
 
-Holds one value that the UI can follow. Read and write it through `.value`; anything that read it
-updates when it changes.
+Holds one value that the UI can follow. Read and write it through `.value`, and anything that read
+it updates when it changes.
 
 ```lua signature
 function ref<T>(value: T): Ref<T>
@@ -47,13 +48,13 @@ coins.value += 50 -- the label re-renders to "50 coins"
 
 - A table value is made deeply reactive with [`reactive()`](#reactive). Use
   [`shallowRef()`](reactivity-advanced.md#shallowref) to keep it as is.
-- Setting `.value` to the value it already holds does nothing.
+- Setting `.value` to the value it already holds does nothing at all.
 
 ---
 
 ## computed()
 
-A value derived from other state, like a total or a filtered list. It's cached and only recomputed
+A value derived from other state, like a total or a filtered list. It's cached, and only recomputed
 after something it read changes.
 
 ```lua signature
@@ -67,10 +68,10 @@ function computed<T>(options: { get: (previous: T?) -> T, set: (value: T) -> () 
 | `options.get` | `(previous: T?) -> T` | | the getter, for a writable computed |
 | `options.set` | `(value: T) -> ()` | | runs when `.value` is assigned |
 
-**Returns** `ComputedRef<T>`: read `.value`; assign it only when you passed `set`.
+**Returns** `ComputedRef<T>`. Read `.value`, and only assign it when you passed `set`.
 
 > [!NOTE]
-> Assigning `.value` on a computed without `set` is ignored. It only logs when
+> Assigning `.value` on a computed without `set` is quietly ignored. It only logs when
 > `Rivue.debug.enabled` is on.
 
 ### Example
@@ -95,7 +96,7 @@ Rivue.array.push(inventory, { name = "Potion", weight = 1 })
 print(load.value) -- "11 / 20 kg"
 ```
 
-A volume slider that shows 0 to 100 but stores 0 to 1:
+Here's a volume slider that shows 0 to 100, but stores 0 to 1:
 
 ```lua
 local volume = Rivue.ref(0.5)
@@ -145,8 +146,8 @@ end)
 
 ## reactive()
 
-Makes a table reactive, nested tables included. Read and write its fields directly, with no
-`.value`.
+Makes a table reactive, nested tables included. Read and write its fields directly, no `.value`
+needed.
 
 ```lua signature
 function reactive<T>(target: T): T
@@ -193,8 +194,8 @@ stats.equipped.weapon = "Bow" -- nested tables are reactive too
 
 ## readonly()
 
-A read-only view of some state, for when other code should see it but only your module should
-change it.
+Makes a read-only view of some state, for when other code should see it but only your module
+should change it.
 
 ```lua signature
 function readonly<T>(target: T): T
@@ -207,8 +208,8 @@ function readonly<T>(target: T): T
 **Returns** a read-only proxy. Reads still track, so a view of reactive state stays reactive.
 
 > [!NOTE]
-> Writes are ignored without an error. In Studio they're logged only when `Rivue.debug.enabled`
-> is on.
+> Writes are ignored without an error. In Studio, they're only logged when `Rivue.debug.enabled` is
+> on.
 
 ### Example
 
@@ -237,8 +238,8 @@ print(PlayerData.state.coins) -- 25
 
 ## watchEffect()
 
-Runs a function now, and again whenever anything it read changes. For side effects that follow
-state, like saving settings.
+Runs a function right now, and again whenever anything it read changes. Use it for side effects
+that follow state, like saving settings.
 
 ```lua signature
 function watchEffect(effect: (onCleanup: OnCleanup) -> (), options: WatchEffectOptions?): WatchHandle
@@ -288,7 +289,7 @@ Rivue.watchEffect(function(onCleanup)
 end)
 ```
 
-Paused while a menu is closed:
+Pausing it while a menu is closed:
 
 ```lua
 local count = Rivue.ref(0)
@@ -304,14 +305,14 @@ handle.resume() -- runs once with 5
 ### Details
 
 - Changes made while paused run once on `resume()`.
-- An effect that writes state it also reads doesn't trigger itself again.
+- An effect that writes state it also reads won't trigger itself again.
 
 ---
 
 ## watchPostEffect()
 
-[`watchEffect()`](#watcheffect) with `flush = "post"`: it runs on the next Heartbeat, after the UI
-has updated. Use it to read the new Instances.
+[`watchEffect()`](#watcheffect) with `flush = "post"`. It runs on the next Heartbeat, after the UI
+has updated, so use it to read the new Instances.
 
 ```lua signature
 function watchPostEffect(effect: (onCleanup: OnCleanup) -> ()): WatchHandle
@@ -340,8 +341,8 @@ end)
 
 ## watchSyncEffect()
 
-[`watchEffect()`](#watcheffect) with `flush = "sync"`: it runs inside every write, with no
-batching. Rarely needed.
+[`watchEffect()`](#watcheffect) with `flush = "sync"`. It runs inside every write, with no batching.
+You'll rarely need it.
 
 ```lua signature
 function watchSyncEffect(effect: (onCleanup: OnCleanup) -> ()): WatchHandle
@@ -371,8 +372,8 @@ health.value = 0
 
 ## watch()
 
-Calls a function when a specific source changes, with the new and old values. Reach for it when
-you care what changed, like loading a profile when the selected user changes.
+Calls a function when a specific source changes, with the new and old values. Reach for it when you
+care about *what* changed, like loading a profile when the selected user changes.
 
 ```lua signature
 function watch<T>(
@@ -431,7 +432,7 @@ Rivue.watch({ hp, maxHp }, function(values, oldValues)
 end)
 ```
 
-A reactive table, saved a second after the last change:
+A reactive table, saved one second after the last change:
 
 ```lua
 local settings = Rivue.reactive({ audio = { volume = 1 } })
@@ -452,8 +453,8 @@ settings.audio.volume = 0.5
 
 ## onWatcherCleanup()
 
-Registers cleanup for the watcher callback that's running, such as cancelling a pending request
-or timer. It runs before the callback runs again and when the watcher stops.
+Registers cleanup for the watcher callback that's running, like cancelling a pending request or
+timer. It runs before the callback runs again, and when the watcher stops.
 
 ```lua signature
 function onWatcherCleanup(cleanupFn: () -> (), failSilently: boolean?)
@@ -465,7 +466,7 @@ function onWatcherCleanup(cleanupFn: () -> (), failSilently: boolean?)
 | `failSilently` | `boolean` | `false` | don't warn when there's no watcher to attach to |
 
 > [!WARNING]
-> Call it before any yield in the callback. After a yield there's no running watcher, so it warns
+> Call it before any yield in the callback. After a yield there's no running watcher, so it warns,
 > and the cleanup never runs.
 
 ### Example
@@ -488,7 +489,7 @@ end)
 ## onEffectCleanup()
 
 Registers cleanup for the effect that's running, as in Vue 3.5. It runs before the effect runs
-again and when it stops.
+again, and when it stops.
 
 ```lua signature
 function onEffectCleanup(cleanupFn: () -> (), failSilently: boolean?)

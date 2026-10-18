@@ -2,11 +2,14 @@
 
 # Guide chapters
 
-Read chapters 1 to 11 in order; each one builds on the last. Chapters 12 to 17 stand alone, so
-open them when you need them.
+Everything Rivue can do, taught one chapter at a time. Hopefully by the end you'll be comfortable
+building any screen your game needs.
 
-Know Vue already? Read [Rivue for Vue developers](VUE.md) first, then skip to chapter 6, where
-Rivue differs most.
+Read chapters 1 to 11 in order, since each one builds on the last. Chapters 12 to 17 stand on their
+own, so open them whenever you actually need them.
+
+Already know Vue? Read [Rivue for Vue developers](VUE.md) first, then skip straight to chapter 6,
+which is where Rivue differs the most.
 
 ## Basics
 

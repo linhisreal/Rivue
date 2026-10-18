@@ -4,15 +4,16 @@
 
 **Learn it:** [Guide 9: Performance and debugging](../guide/09-performance-and-debugging.md) · [Guide 16: Testing UI](../guide/16-testing-ui.md)
 
-Debugging helpers, timing utilities, test helpers and storybook stories. Examples assume
-`local Rivue = require(game.ReplicatedStorage.RivueUI)` and `local h = Rivue.h`.
+A grab bag of everything else: debugging helpers, timing utilities, test helpers and storybook
+stories. Examples assume `local Rivue = require(game.ReplicatedStorage.RivueUI)` and
+`local h = Rivue.h`.
 
 ---
 
 ## Rivue.dev
 
-`true` when running in Studio. Rivue's own warnings, such as unknown props, bad keys and invalid
-props, only run when it's true.
+`true` when running in Studio. Rivue's own warnings, like unknown props, bad keys and invalid props,
+only run while it's true.
 
 ```lua signature
 Rivue.dev: boolean
@@ -30,8 +31,8 @@ end
 
 ## Rivue.version
 
-The version of RivueUI that's running, such as `"0.10.0-rc.2"`. RivueRemote and RivueRouter have
-their own, `Remote.version` and `Router.version`.
+The version of RivueUI that's running, like `"0.10.0-rc.2"`. RivueRemote and RivueRouter have
+their own: `Remote.version` and `Router.version`.
 
 ```lua signature
 Rivue.version: string
@@ -48,7 +49,7 @@ print(`Running Rivue {Rivue.version}`)
 ## printTree()
 
 Prints what's mounted under an element as a tree. [`app:printTree()`](application.md#appprinttree)
-does the same for the whole app.
+does the same thing for the whole app.
 
 ```lua signature
 function printTree(vnode: VNode): string
@@ -84,7 +85,7 @@ Rivue.debug.enabled: boolean -- default false
 ```
 
 > [!WARNING]
-> It's very noisy and slows rendering down, so only turn it on briefly to trace a problem. Studio
+> It's *very* noisy and slows rendering down, so only turn it on briefly to trace a problem. Studio
 > warnings don't depend on it.
 
 ### Example
@@ -99,8 +100,8 @@ Rivue.debug.enabled = false
 
 ## inspect()
 
-Turns any value into a readable string. A reactive table shows its data, where `print` would show
-an empty proxy.
+Turns any value into a readable string. A reactive table shows its actual data, where `print` would
+just show an empty proxy.
 
 ```lua signature
 function inspect(value: unknown, depth: number?): string
@@ -130,7 +131,7 @@ print(Rivue.inspect(state))
 
 ## prettyPrint()
 
-Prints a value across several lines, indented, with reactive tables unwrapped.
+Prints a value across several lines, nicely indented, with reactive tables unwrapped.
 
 ```lua signature
 function prettyPrint(value: unknown, options: { indent: number?, maxDepth: number?, unwrapProxies: boolean? }?)
@@ -168,7 +169,7 @@ function assertInvariant(condition: boolean, message: string)
 | `message` | `string` | | the error message |
 
 > [!NOTE]
-> It only checks in Studio, or with `debug.enabled` on. In live servers it does nothing.
+> It only checks in Studio, or with `debug.enabled` on. In live servers, it does nothing.
 
 ### Example
 
@@ -182,7 +183,7 @@ end
 
 ## debug.measure()
 
-Times a function and logs how long it took, when `debug.enabled` is on.
+Times a function and logs how long it took, while `debug.enabled` is on.
 
 ```lua signature
 function debug.measure<R...>(name: string, fn: () -> R...): R...
@@ -211,7 +212,7 @@ end)
 
 ## debug.log()
 
-Prints a message with a category tag, only when `debug.enabled` is on.
+Prints a message with a category tag, but only while `debug.enabled` is on.
 
 ```lua signature
 function debug.log(category: string, message: string, data: unknown?)
@@ -257,7 +258,7 @@ warn(message)
 
 ## utils.debounce()
 
-Waits until calls stop for a moment before running, for example to search once the player stops
+Waits until calls stop for a moment before running. For example, searching once the player stops
 typing.
 
 ```lua signature
@@ -288,8 +289,8 @@ save("Hey") -- only "Hey" is saved, 500 ms after the last call
 
 ## utils.throttle()
 
-Runs at most once per interval, however often it's called. For things that fire every frame, like
-mouse movement.
+Runs at most once per interval, however often it's called. Use it for things that fire every frame,
+like mouse movement.
 
 ```lua signature
 function utils.throttle<A...>(fn: (A...) -> (), ms: number): (A...) -> ()
@@ -300,8 +301,8 @@ function utils.throttle<A...>(fn: (A...) -> (), ms: number): (A...) -> ()
 | `fn` | `(A...) -> ()` | | the function to limit |
 | `ms` | `number` | | the interval in milliseconds |
 
-**Returns** the throttled function. The first call runs right away; calls during the wait collapse
-into one trailing call with the latest arguments.
+**Returns** the throttled function. The first call runs right away, and calls during the wait
+collapse into one trailing call with the latest arguments.
 
 ### Example
 
@@ -358,8 +359,8 @@ function utils.useRaf(fn: (deltaTime: number) -> ()): { stop: () -> () }
 **Returns** a handle whose `stop()` ends the loop.
 
 > [!WARNING]
-> It doesn't stop on its own, even in a component. Inside components,
-> [`onRenderStepped()`](roblox.md#onrenderstepped--onheartbeat--onstepped) stops on unmount.
+> It doesn't stop on its own, even in a component. Inside components, use
+> [`onRenderStepped()`](roblox.md#onrenderstepped--onheartbeat--onstepped), which stops on unmount.
 
 ### Example
 
@@ -380,7 +381,7 @@ end)
 
 _server · yields_
 
-Filters text with TextService before a player sees it.
+Filters text with TextService before a player gets to see it.
 
 ```lua signature
 function utils.filterForClient(player: Player, text: string): string
@@ -391,10 +392,11 @@ function utils.filterForClient(player: Player, text: string): string
 | `player` | `Player` | | who wrote the text |
 | `text` | `string` | | the text to filter |
 
-**Returns** the filtered text, or `""` if filtering fails, so unfiltered text is never shown.
+**Returns** the filtered text, or `""` if filtering fails, so unfiltered text is never shown. Better
+safe than moderated.
 
 > [!WARNING]
-> It yields, and only works on the server.
+> It yields, and it only works on the server.
 
 ### Example
 
@@ -412,7 +414,7 @@ end)
 
 ## utils.shallowEqual()
 
-Whether two tables have the same keys and values, one level deep.
+Checks whether two tables have the same keys and values, one level deep.
 
 ```lua signature
 function utils.shallowEqual(a: unknown, b: unknown): boolean
@@ -433,7 +435,7 @@ print(Rivue.utils.shallowEqual({ a = {} }, { a = {} })) -- false, different inne
 
 ## utils.profiler
 
-Named timers for finding slow code. While it's active, every effect run is timed too.
+Named timers for hunting down slow code. While it's active, every effect run is timed too.
 
 ```lua signature
 utils.profiler: {
@@ -467,7 +469,7 @@ profiler.active = false
 
 ## iterArray()
 
-Loops over a reactive list the way `ipairs` would, which plain `ipairs` can't do with proxies.
+Loops over a reactive list the way `ipairs` would, which plain `ipairs` can't do on proxies.
 
 ```lua signature
 function iterArray<T>(array: { T }): () -> (number?, T?)
@@ -496,7 +498,7 @@ end
 
 ## testing.render()
 
-Mounts a component for a test, with ways to find elements by what the player would see, like
+Mounts a component for a test, with ways to find elements by what the player would see, just like
 Testing Library on the web.
 
 ```lua signature
@@ -551,7 +553,7 @@ screen.unmount()
 
 ## testing.click() and testing.typeInto()
 
-Act like the player, then wait for the re-render, so the next line can check the result.
+Act like the player, then wait for the re-render, so the very next line can check the result.
 
 ```lua signature
 function testing.click(inst: Instance)
@@ -566,7 +568,7 @@ function testing.typeInto(box: TextBox, text: string)
 
 > [!WARNING]
 > `click` errors when the element has no click handler, and `typeInto` errors on anything but a
-> TextBox, so a test that acts on the wrong element fails.
+> TextBox, so a test that acts on the wrong element fails instead of passing by accident.
 
 ### Example
 
@@ -594,7 +596,7 @@ screen.unmount()
 
 ## testing.trigger()
 
-Calls an element's event handler as if the event fired. Scripts can't fire engine events like
+Calls an element's event handler as if the event had fired. Scripts can't fire engine events like
 `Activated` or `FocusLost`, so tests use this for any event `click` and `typeInto` don't cover.
 
 ```lua signature
@@ -608,7 +610,7 @@ function testing.trigger(element: Instance, key: string, ...: any)
 | `...` | `any` | | passed to the handler; `trigger(box, "onFocusLost", true)` is pressing Enter |
 
 > [!NOTE]
-> It doesn't wait for the re-render; call `Rivue.nextTick()` before checking. It errors when the
+> It doesn't wait for the re-render, so call `Rivue.nextTick()` before checking. It errors when the
 > element has no handler for `key`.
 
 ### Example
@@ -651,8 +653,8 @@ app:unmount()
 
 ## testing.setInteraction()
 
-Turns an element's hover, pressed or selected state on or off, as if the player did it. For testing
-[style class variants](application.md#appstyles), since scripts can't move the mouse.
+Turns an element's hover, pressed or selected state on or off, as if the player did it. It's for
+testing [style class variants](application.md#appstyles), since scripts can't move the mouse.
 
 ```lua signature
 function testing.setInteraction(element: Instance, state: "hover" | "pressed" | "selected", on: boolean)
@@ -665,7 +667,7 @@ function testing.setInteraction(element: Instance, state: "hover" | "pressed" | 
 | `on` | `boolean` | | turn it on or off |
 
 > [!NOTE]
-> The change applies straight away, without `nextTick()`.
+> The change applies straight away, no `nextTick()` needed.
 
 ### Example
 
@@ -699,7 +701,8 @@ app:unmount()
 
 ## story()
 
-Turns a component into a storybook story, to preview it in Studio without pressing Play. Works with
+Turns a component into a storybook story, so you can preview it in Studio without pressing Play.
+Works with
 [UI Labs](https://github.com/PepeElToro41/ui-labs), [Hoarcekat](https://github.com/Kampfkarren/hoarcekat)
 and other plugins that take function stories.
 
@@ -755,7 +758,7 @@ cleanup()
 
 ## Types
 
-Exported types, available as `Rivue.<Name>` in type annotations.
+Every exported type, available as `Rivue.<Name>` in type annotations.
 
 | Field | Type | Default | Description |
 |---|---|---|---|

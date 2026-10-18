@@ -4,13 +4,14 @@
 
 **Learn it:** [Guide 8: Sharing state and the server](../guide/08-state-and-server.md)
 
-Requests, events and replicated state between client and server, with payload checks and
-per-player limits. Put `RivueRemote` next to `RivueUI` in ReplicatedStorage. Examples assume
+Talk between client and server without the RemoteEvent boilerplate. RivueRemote does requests,
+events and replicated state, with payload checks and per-player limits built in. Put `RivueRemote`
+next to `RivueUI` in ReplicatedStorage. Examples assume
 `local Remote = require(game.ReplicatedStorage.RivueRemote)`.
 
 > [!WARNING]
-> `setupServer`, `handle`, `send`, `sendAll`, `use`, `trap`, `onSuspicious` and `state` run on the
-> server only, and error on the client.
+> `setupServer`, `handle`, `send`, `sendAll`, `use`, `trap`, `onSuspicious` and `state` only run on
+> the server, and error on the client.
 
 ---
 
@@ -18,14 +19,14 @@ per-player limits. Put `RivueRemote` next to `RivueUI` in ReplicatedStorage. Exa
 
 _server_
 
-Creates the remotes in `ReplicatedStorage.RemoteEvents`. Call it once when the server starts.
+Creates the remotes in `ReplicatedStorage.RemoteEvents`. Call it once, when the server starts.
 
 ```lua signature
 function Remote.setupServer()
 ```
 
 > [!NOTE]
-> Clients wait up to 5 seconds for the remotes. If they never appear, the client warns that
+> Clients wait up to 5 seconds for the remotes. If they never show up, the client warns that
 > `setupServer()` wasn't called.
 
 ### Example
@@ -41,7 +42,7 @@ Remote.setupServer()
 
 _server_
 
-Handles an action on the server. Whatever the handler returns is the reply.
+Handles an action on the server. Whatever the handler returns becomes the reply.
 
 ```lua signature
 function Remote.handle(action: string, handler: (player: Player, payload: unknown) -> unknown, options: HandleOptions?)
@@ -57,12 +58,13 @@ function Remote.handle(action: string, handler: (player: Player, payload: unknow
 | `options.exclusive` | `boolean` | `false` | a player's second call while the first is running gets `"busy"`; for handlers that yield between reading and writing |
 
 > [!WARNING]
-> The client can send anything. Check every payload, and check that the player owns any Instance
-> in it: a payload can name any Instance the client can see.
+> The client can send anything at all. Check every payload, and check that the player owns any
+> Instance in it, since a payload can name any Instance the client can see.
 
 > [!NOTE]
 > Calling it again for the same action replaces the handler and its options. A handler error is
-> logged at most once per 10 seconds per action, and the client only gets `"handler_error"`.
+> logged at most once every 10 seconds per action, and the client only ever sees
+> `"handler_error"`.
 
 ### Example
 
@@ -90,8 +92,8 @@ end, {
 
 _yields_
 
-Sends an action and yields until the reply. In components, [`useRequest()`](#remoteuserequest) is
-usually simpler.
+Sends an action, and yields until the reply comes back. In components,
+[`useRequest()`](#remoteuserequest) is usually simpler.
 
 ```lua signature
 function Remote.request(action: string, payload: unknown, timeout: number?): (unknown?, string?)
@@ -106,7 +108,7 @@ function Remote.request(action: string, payload: unknown, timeout: number?): (un
 **Returns** `(data, nil)`, or `(nil, err)` with one of the [errors](#payloads-and-errors).
 
 > [!WARNING]
-> It yields. Call it from a spawned thread, never from a render function or a computed.
+> It yields, so call it from a spawned thread, never from a render function or a computed.
 
 ### Example
 
@@ -123,7 +125,7 @@ end)
 
 ## Remote.fire()
 
-Sends an action without waiting. The handler's return value is dropped.
+Sends an action without waiting for anything. The handler's return value is just dropped.
 
 ```lua signature
 function Remote.fire(action: string, payload: unknown): string?
@@ -146,7 +148,7 @@ Remote.fire("settings:save", { music = 0.5, sfx = 1 })
 
 ## Remote.on()
 
-Listens on the client for events from [`send()` and `sendAll()`](#remotesend-and-remotesendall).
+Listens on the client for events sent with [`send()` and `sendAll()`](#remotesend-and-remotesendall).
 
 ```lua signature
 function Remote.on(name: string, callback: (payload: any) -> ()): Connection
@@ -175,7 +177,7 @@ end)
 
 _server_
 
-Sends an event from the server to one player or to everyone.
+Sends an event from the server to one player, or to everyone.
 
 ```lua signature
 function Remote.send(player: Player, name: string, payload: unknown, options: { unreliable: boolean? }?): string?
@@ -193,8 +195,8 @@ function Remote.flush()
 **Returns** the reason if the payload couldn't be sent.
 
 > [!NOTE]
-> Sends are batched per player until the end of the frame, in order; `Remote.flush()` sends now.
-> Roblox drops unreliable payloads over about 900 bytes.
+> Sends are batched per player until the end of the frame, in order, and `Remote.flush()` sends
+> them right now. Roblox drops unreliable payloads over about 900 bytes.
 
 ### Example
 
@@ -213,7 +215,7 @@ Remote.sendAll("round:time", 90, { unreliable = true })
 
 _server_
 
-Middleware that runs before every handler: after the rate limits and payload checks, before
+Middleware that runs before every handler, after the rate limits and payload checks but before
 `check`.
 
 ```lua signature
@@ -242,7 +244,7 @@ end)
 ## Remote.schema()
 
 Builds a `check` function from a short spec. The spec is compiled once, so a bad spec errors
-straight away.
+straight away rather than in the middle of a game.
 
 ```lua signature
 function Remote.schema(spec: any): (payload: unknown) -> boolean
@@ -277,8 +279,9 @@ local check = Remote.schema({
 
 _server_
 
-`onSuspicious` reports players who send what a normal client wouldn't. `trap` registers an action
-your game never calls; calling it reports `"trap"` and replies `"unknown_action"`.
+* `onSuspicious`: reports players who send things a normal client wouldn't.
+* `trap`: registers an action your game never calls. Calling it reports `"trap"` and replies
+  `"unknown_action"`, so the exploiter is none the wiser.
 
 ```lua signature
 function Remote.onSuspicious(listener: (player: Player, reason: string, count: number) -> ()): () -> ()
@@ -293,7 +296,8 @@ function Remote.trap(action: string)
 **Returns** `onSuspicious` returns a function that removes the listener.
 
 > [!NOTE]
-> Lag can cause the odd `"rate_limited"`, so act on counts. A trap is never hit by accident.
+> Lag can cause the odd `"rate_limited"`, so act on counts, not single reports. A trap, on the
+> other hand, is never hit by accident.
 
 ### Example
 
@@ -317,7 +321,8 @@ end)
 
 ## Remote.action()
 
-A typed action both sides share. Put it in a ModuleScript in ReplicatedStorage.
+A typed action both sides share. Put it in a ModuleScript in ReplicatedStorage, and you get
+autocomplete on both ends.
 
 ```lua signature
 function Remote.action<Req, Res>(name: string): Action<Req, Res>
@@ -355,8 +360,8 @@ end)
 
 _server_
 
-A server value that clients can read, shared or set per player. Players who join late get the
-current value.
+A server value that clients can read, either shared or set per player. Players who join late still
+get the current value.
 
 ```lua signature
 function Remote.state<T>(name: string, initial: T): State<T>
@@ -396,7 +401,7 @@ end)
 
 _getState yields · useState needs RivueUI_
 
-Read a [`Remote.state()`](#remotestate) on the client.
+Reads a [`Remote.state()`](#remotestate) on the client.
 
 ```lua signature
 function Remote.useState<T>(name: string, default: T?): { value: T }
@@ -414,8 +419,8 @@ function Remote.onState(name: string, callback: (value: any) -> ()): Connection
 returns a `Connection`, which disconnects on unmount when made in `setup()`.
 
 > [!WARNING]
-> `getState` yields the first time while values load. `useState` needs RivueUI and errors without
-> it.
+> `getState` yields the first time, while values load. `useState` needs RivueUI, and errors
+> without it.
 
 ### Example
 
@@ -437,8 +442,8 @@ local CoinsLabel = Rivue.defineComponent({
 
 _needs RivueUI_
 
-[`useAsync()`](component.md#useasync) around [`Remote.request()`](#remoterequest): it sends the
-request and keeps the reply, the loading state and the error in refs. Request errors land in
+[`useAsync()`](component.md#useasync) wrapped around [`Remote.request()`](#remoterequest). It sends
+the request and keeps the reply, the loading state and the error in refs. Request errors land in
 `error`.
 
 ```lua signature
@@ -480,7 +485,7 @@ local Inventory = Rivue.defineComponent({
 
 ## Remote.configure()
 
-Changes the limits. Call it from a module both sides require.
+Changes the limits. Call it from a module both sides require, so they agree.
 
 ```lua signature
 function Remote.configure(config: RemoteConfig)
@@ -507,7 +512,7 @@ Remote.configure({ maxPayloadSize = 4000, maxRequestsPerSecond = 40 })
 
 ## Remote.stats()
 
-Counts per action on the server. They add up until `resetStats()`.
+Counts per action on the server. They keep adding up until `resetStats()`.
 
 ```lua signature
 function Remote.stats(): { [string]: ActionStats }
@@ -533,14 +538,14 @@ Remote.resetStats()
 
 ## Payloads and errors
 
-Payloads can hold strings, finite numbers, booleans, tables, Instances and datatypes like Vector3
-and CFrame (also finite). Functions and threads are refused before sending.
+Payloads can hold strings, finite numbers, booleans, tables, Instances, and datatypes like Vector3
+and CFrame (finite ones too). Functions and threads are refused before they're ever sent.
 
 > [!NOTE]
-> Refused requests get at most 30 replies a second per player; the rest get none. Refused payloads
-> still count toward the byte budget.
+> Refused requests get at most 30 replies a second per player, and the rest get none. Refused
+> payloads still count toward the byte budget.
 
-The errors `request()` can return:
+Here are the errors `request()` can return:
 
 | Field | Type | Default | Description |
 |---|---|---|---|

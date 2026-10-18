@@ -2,13 +2,14 @@
 
 # 8. Sharing state and talking to the server
 
-Props work well between a parent and its child. They get tiring when a shop row five levels down
-needs the theme, or when the HUD and the shop both show the same coins. This chapter covers both,
-then the server.
+Share state across your whole game, and get data from the server. Props work great between a
+parent and its child, but they get tiring fast when a shop row five levels down needs the theme, or
+when the HUD and the shop both show the same coins. This chapter covers both of those, then the
+server.
 
 ## Parent to descendants: provide / inject
 
-A parent can provide a value once, and any descendant can inject it, however deep:
+A parent can provide a value once, and any descendant can inject it, no matter how deep it is:
 
 ```mermaid
 flowchart TB
@@ -26,8 +27,8 @@ local theme = Rivue.inject("theme")
 
 ## Game-wide state: a store module
 
-For state the whole game shares, a plain module is enough. Return reactive state from it, and any
-component that reads it updates when it changes:
+For state the whole game shares, a plain module is all you need. Return reactive state from it, and
+any component that reads it updates when it changes:
 
 ```lua
 -- ReplicatedStorage/Stores/PlayerData.luau
@@ -46,14 +47,14 @@ return PlayerData
 ```
 
 Components read `PlayerData.state` and call `PlayerData.addCoins`. Since only the module's own
-functions write to it, a wrong value has one place to look.
-[Chapter 14](14-state-architecture.md) goes further.
+functions ever write to it, a wrong value has exactly one place to look.
+[Chapter 14](14-state-architecture.md) takes this further.
 
 ## Talking to the server
 
 Rivue itself only does UI. Server calls go through [RivueRemote](../api/remote.md), a separate
-package you install next to it. A request goes to a named handler on the server and yields until
-the reply comes back:
+package you install right next to it. A request goes to a named handler on the server, and yields
+until the reply comes back:
 
 ```mermaid
 sequenceDiagram
@@ -64,8 +65,9 @@ sequenceDiagram
     S->>C: return value → data (or nil, err)
 ```
 
-On the server, every handler checks its payload before using it, because a client can send
-anything. `Remote.schema` builds that check from a short spec:
+> [!WARNING]
+> A client can send anything at all, so every handler on the server should check its payload before
+> using it. `Remote.schema` builds that check from a short spec:
 
 <!-- server -->
 ```lua
@@ -81,7 +83,7 @@ end, {
 })
 ```
 
-In a component, `Remote.useRequest` sends the request when the component mounts and gives you
+In a component, `Remote.useRequest` sends the request when the component mounts, and hands you
 `data`, `loading` and `error` as refs:
 
 ```lua
@@ -105,12 +107,14 @@ local ShopList = Rivue.defineComponent({
 ```
 
 Outside a component, `Remote.request(name, payload)` returns `(data, nil)` or `(nil, err)`. It
-yields, so call it from a spawned thread. `Remote.fire` sends without waiting for a reply.
+yields, so call it from a spawned thread. If you don't care about a reply, `Remote.fire` sends
+without waiting for one.
 
 ### When the server has news
 
-The server can push events to one player with `Remote.send` or to everyone with `Remote.sendAll`.
-The client listens with `Remote.on`, which disconnects on unmount when you call it in setup:
+The server can push events to one player with `Remote.send`, or to everyone with `Remote.sendAll`.
+The client listens with `Remote.on`, which even disconnects itself on unmount when you call it in
+setup:
 
 ```lua
 setup = function()
@@ -123,8 +127,8 @@ end,
 ```
 
 For a value the client should always see the latest of, like coins or the round phase, use
-replicated state instead of events. The server owns it, and players who join late get the current
-value:
+replicated state instead of events. The server owns it, and players who join late still get the
+current value:
 
 <!-- server -->
 ```lua

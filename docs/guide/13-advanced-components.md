@@ -2,19 +2,19 @@
 
 # 13. Component patterns
 
-Patterns that come up once a UI gets bigger: components that work as a set, a component with no
-visuals of its own, switching and lazy-loading screens, 3D previews, modals, error boundaries, and
-calling into a child.
+Patterns you'll run into once your UI gets bigger. This chapter covers components that work as a
+set, a component with no visuals of its own, switching and lazy-loading screens, 3D previews,
+modals, error boundaries, and calling into a child.
 
 ## Components that share state: Tabs
 
 A single `Tabs` component that owns the whole layout gets rigid fast. Three small ones that work
-together are easier to arrange:
+together are much easier to arrange:
 
 ![the parts of a Tabs component](../assets/diagrams/tabs-parts.webp)
 
-`Tabs` provides the active tab once, and every `Tab` and `TabPanel` below it injects it, at any
-depth ([chapter 8](08-state-and-server.md)):
+`Tabs` provides the active tab once, and every `Tab` and `TabPanel` below it injects it, no matter
+how deep it is ([chapter 8](08-state-and-server.md)):
 
 ```lua
 local TABS = "tabs" -- the key all three components use to find the shared state
@@ -38,7 +38,7 @@ local Tabs = Rivue.defineComponent({
 })
 ```
 
-A `Tab` reads that state and calls `select`:
+A `Tab` reads that state, and calls `select` when it's clicked:
 
 ```lua
 local Tab = Rivue.defineComponent({
@@ -68,7 +68,7 @@ local Tab = Rivue.defineComponent({
 > `ctx` only unwraps refs that `setup` returns directly. `active` is nested in a table, so it
 > keeps its `.value`.
 
-`TabPanel` only renders while its tab is active:
+`TabPanel` only renders while its own tab is active:
 
 ```lua
 local TabPanel = Rivue.defineComponent({
@@ -86,7 +86,7 @@ local TabPanel = Rivue.defineComponent({
 })
 ```
 
-The screen decides where everything goes:
+And the screen decides where everything goes:
 
 ```lua
 h(Tabs, { initial = "Shop" }, {
@@ -101,8 +101,8 @@ h(Tabs, { initial = "Shop" }, {
 
 ## Render-less components
 
-A component can own a behaviour and let the caller decide how it looks, through a scoped slot.
-`Hoverable` tracks the mouse and passes `hovered` to its slot:
+A component can own a behaviour and let the caller decide how it looks, through a scoped slot. For
+example, `Hoverable` tracks the mouse and passes `hovered` to its slot:
 
 ```lua
 local Hoverable = Rivue.defineComponent({
@@ -143,12 +143,12 @@ h(Hoverable, nil, {
 })
 ```
 
-Use this only when the behaviour needs an Instance of its own, as mouse events do here. Otherwise a
-[composable](12-writing-composables.md) is simpler.
+Only reach for this when the behaviour needs an Instance of its own, like the mouse events here.
+Otherwise, a [composable](12-writing-composables.md) is simpler.
 
 ## Switching screens
 
-`h()` takes a component value, so switching screens can be a table lookup:
+`h()` takes a component value, so switching screens can be as simple as a table lookup:
 
 ```lua
 local screens = { lobby = Lobby, shop = Shop, settings = Settings }
@@ -171,16 +171,16 @@ local App = Rivue.defineComponent({
 ```
 
 Switching away normally unmounts a screen. `KeepAlive` keeps the ones in `include` alive, so the
-shop is still scrolled where the player left it.
+shop is still scrolled right where the player left it.
 
-Once screens need a back button or pass each other data, use
+Once screens need a back button or start passing each other data, use
 [RivueRouter](17-screens-and-navigation.md) instead. It keeps the history, passes params to the
 screen as props, and can keep screens alive the same way.
 
 ## Loading a screen when it's first opened
 
-A big screen the player may never open doesn't need to be required at startup.
-`Rivue.defineAsyncComponent` takes a loader and shows a placeholder until it returns:
+A big screen the player may never even open doesn't need to be required at startup.
+`Rivue.defineAsyncComponent` takes a loader, and shows a placeholder until it returns:
 
 ```lua
 local Settings = Rivue.defineAsyncComponent(function()
@@ -191,12 +191,13 @@ end, {
 })
 ```
 
-It can also time out and retry; see [defineAsyncComponent()](../api/component.md#defineasynccomponent).
+It can time out and retry too. See [defineAsyncComponent()](../api/component.md#defineasynccomponent)
+for how.
 
 ## Showing a 3D item
 
-`Rivue.ViewportModel` puts a model in the UI with a camera that fits it, for shop and inventory
-previews:
+`Rivue.ViewportModel` puts a model in the UI with a camera that fits it, which is great for shop and
+inventory previews:
 
 ```lua
 h(Rivue.ViewportModel, {
@@ -208,8 +209,11 @@ h(Rivue.ViewportModel, {
 
 ## Modals
 
-`Rivue.Dialog` covers the usual modal: a backdrop, closing on a backdrop click, Escape or the
-gamepad's B button, and gamepad focus that starts on the first button and stays inside the panel.
+`Rivue.Dialog` covers the usual modal, so you don't have to build one from scratch:
+
+* A backdrop.
+* Closing on a backdrop click, Escape, or the gamepad's B button.
+* Gamepad focus that starts on the first button and stays inside the panel.
 
 ![the parts of a Dialog](../assets/diagrams/dialog-anatomy.webp)
 
@@ -225,10 +229,13 @@ h(Rivue.Dialog, { open = ctx.confirming, onClose = ctx.cancel, transition = Rivu
 })
 ```
 
-The dialog doesn't close itself. `onClose` says the player wants out, and you set `open` to false.
+> [!NOTE]
+> The dialog doesn't close itself. `onClose` tells you the player wants out, and you set `open` to
+> false.
+
 It covers its parent, so put it under a full-screen ScreenGui, or Teleport it to one.
 
-For a popup that doesn't fit Dialog, the same parts are available on their own:
+Got a popup that doesn't fit Dialog? The same parts are available on their own:
 
 | Piece | What it does |
 |---|---|
@@ -238,13 +245,13 @@ For a popup that doesn't fit Dialog, the same parts are available on their own:
 
 ![Teleport moves a modal to the top layer](../assets/diagrams/teleport-modal.webp)
 
-[examples/components/Modal.luau](../../examples/components/Modal.luau) puts them together, with
+[examples/components/Modal.luau](../../examples/components/Modal.luau) puts them all together, with
 named slots for the title and the content.
 
 ## Error boundaries
 
-Wrap a risky part, like a panel that shows server data, in `Rivue.ErrorBoundary` so an error inside
-it shows a fallback instead of breaking the whole screen:
+Wrap a risky part, like a panel that shows server data, in `Rivue.ErrorBoundary`. An error inside it
+then shows a fallback instead of breaking the whole screen:
 
 ```lua
 h(Rivue.ErrorBoundary, {
@@ -256,14 +263,14 @@ h(Rivue.ErrorBoundary, {
 })
 ```
 
-`reset` mounts the children again. The error stops at the boundary, so it doesn't reach
-`app.config.errorHandler`. Pass `onError` if you still want to log it. To build your own boundary,
-use the `onErrorCaptured` hook it's made from.
+`reset` mounts the children again. The error stops at the boundary, so it never reaches
+`app.config.errorHandler`. If you still want to log it, pass `onError`. Want to build your own
+boundary? Use the `onErrorCaptured` hook it's made from.
 
 ## Calling a child with expose
 
-Props and events cover most things. For one-off actions like "reset" or "scroll to top", the
-child can expose functions, and the parent calls them through a template ref:
+Props and events cover almost everything. For one-off actions like "reset" or "scroll to top",
+though, the child can expose functions, and the parent calls them through a template ref:
 
 ```lua
 local Form = Rivue.defineComponent({

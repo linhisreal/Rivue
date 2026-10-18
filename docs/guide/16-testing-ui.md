@@ -2,13 +2,13 @@
 
 # 16. Testing UI
 
-Most UI logic can be tested from code, button clicks included. This chapter covers composables,
-then components, then the few things that need a playtest. The examples use plain `assert`, so
-they work with any test runner.
+Make sure your UI works without pressing Play every time. Most UI logic can be tested from code,
+button clicks included. This chapter covers composables, then components, then the few things that
+still need a playtest. The examples use plain `assert`, so they work with any test runner.
 
 ## Testing a composable
 
-Take a quantity picker for the shop, written as a composable:
+The example here is a quantity picker for the shop, written as a composable:
 
 ```lua
 local function useStepper(options: { min: number, max: number, start: number? })
@@ -38,7 +38,7 @@ end
 ```
 
 A test has no component to own the composable's state, so run it inside an `effectScope`.
-`scope:stop()` then cleans up its computeds and watchers:
+`scope:stop()` then cleans up its computeds and watchers for you:
 
 ```lua
 local scope = Rivue.effectScope()
@@ -56,12 +56,12 @@ assert(stepper.canDecrease.value == true)
 scope:stop()
 ```
 
-Refs and computeds update straight away, so there's nothing to wait for.
+Refs and computeds update straight away, so there's nothing to wait for. Easy!
 
 ### Watchers need nextTick()
 
-Watchers are batched: they run once after a burst of changes, so a test waits with
-`Rivue.nextTick()`. Take an autosave composable:
+Watchers are batched, which means they run once after a burst of changes, so a test has to wait
+with `Rivue.nextTick()`. Here's an autosave composable:
 
 ```lua
 local function useAutosave(settings, save: (any) -> ())
@@ -71,7 +71,7 @@ local function useAutosave(settings, save: (any) -> ())
 end
 ```
 
-Two changes, and only one save:
+Two changes, and only one save, just like we wanted:
 
 ```lua
 local saves = {}
@@ -100,7 +100,7 @@ assert(#saves == 1) -- stopping the scope stopped the watcher
 
 `Rivue.testing.render` mounts a component into a Frame that isn't parented anywhere. Rivue still
 creates real Instances, so a test reads their `Text` and `Visible` directly, and finds them by the
-text the player sees, the way Testing Library does on the web.
+text the player sees, just like Testing Library does on the web.
 
 Here's the picker as a component that emits `change`:
 
@@ -141,8 +141,8 @@ local QuantityPicker = Rivue.defineComponent({
 
 ### Clicking a button
 
-Scripts can't fire `Activated`, so `Rivue.testing.click` runs the button's click handler instead,
-then waits for the re-render:
+Scripts can't fire `Activated` (for some reason), so `Rivue.testing.click` runs the button's click
+handler instead, then waits for the re-render:
 
 ```lua
 local changes = {}
@@ -165,13 +165,14 @@ assert(changes[1] == 2 and changes[2] == 2) -- one change event per click
 screen.unmount()
 ```
 
-`getByText` fails the test when the text isn't there, or is there twice. `queryByText` returns nil
-instead, for checking that something is gone. `click` errors when the element has no click
-handler, so clicking the wrong thing fails instead of passing quietly.
+* `getByText`: fails the test when the text isn't there, or is there twice.
+* `queryByText`: returns nil instead, for checking that something is gone.
+* `click`: errors when the element has no click handler, so clicking the wrong thing fails loudly
+  instead of passing quietly.
 
 ### Typing into a text box
 
-`Rivue.testing.typeInto` sets the box's `Text` and then runs `onFocusLost` as if the player pressed
+`Rivue.testing.typeInto` sets the box's `Text`, then runs `onFocusLost` as if the player had pressed
 Enter:
 
 ```lua
@@ -212,16 +213,17 @@ screen.unmount()
 ```
 
 For any other event, `Rivue.testing.trigger(element, "onMouseEnter")` calls that handler directly.
-It doesn't wait, so follow it with `Rivue.nextTick()` before checking the result. A test built
-from `Rivue.mount`, `trigger` and `nextTick` goes through these steps, which `testing.render` and
-`click` otherwise do for you:
+It doesn't wait, though, so follow it with `Rivue.nextTick()` before checking the result.
+
+A test built from `Rivue.mount`, `trigger` and `nextTick` goes through these steps, which
+`testing.render` and `click` otherwise handle for you:
 
 ![the steps of a component test](../assets/diagrams/test-steps.webp)
 
 ## What a script can't test
 
-A script can't drive `UserInputService` events or the camera's `ViewportSize`, so
-`vClickOutside`, `vDrag`, `useInputType()` and `useViewportSize()` need a playtest. Keep the
+A script can't drive `UserInputService` events or the camera's `ViewportSize`, so `vClickOutside`,
+`vDrag`, `useInputType()` and `useViewportSize()` need a real playtest. The trick is to keep the
 decision in a plain function and test that, so only the wiring goes untested:
 
 ```lua
@@ -246,7 +248,7 @@ end, { name = "Grid" })
 
 ## Previewing in a storybook
 
-To preview a component without pressing Play, make a story with `Rivue.story` and open it in UI
+Want to see a component without pressing Play? Make a story with `Rivue.story` and open it in UI
 Labs or Hoarcekat:
 
 ```lua

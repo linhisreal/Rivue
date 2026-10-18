@@ -2,14 +2,15 @@
 
 # 5. Forms and input
 
-In a text box, state changes from both sides: the player types, and your code sets it too. This
-chapter covers binding text boxes, keyboard and gamepad shortcuts, and the small helpers for focus,
-clicks outside, dragging and gamepad selection.
+Let players type, press keys and use a controller. Text boxes are a little special, since state
+changes from both sides: the player types, and your code sets it too. This chapter covers binding
+text boxes, keyboard and gamepad shortcuts, and the small helpers for focus, clicks outside,
+dragging and gamepad selection.
 
 ## Binding a TextBox
 
-`model` ties a TextBox to a ref. Typing updates the ref, and setting the ref updates the box. In
-`render(ctx)` you pass the ref's name, as a string:
+`model` ties a TextBox to a ref, in both directions. Typing updates the ref, and setting the ref
+updates the box. In `render(ctx)` you pass the ref's name, as a string:
 
 ```lua
 local NameForm = Rivue.defineComponent({
@@ -47,9 +48,10 @@ flowchart LR
     R -- "setting draft.value" --> T
 ```
 
-It's a string because `ctx.draft` is already the ref's value: `model = ctx.draft` would bind to a
-plain string and nothing would update. Outside `render(ctx)` you pass the ref itself,
-`model = draftRef`.
+> [!NOTE]
+> Why a string? Because `ctx.draft` is already the ref's value, so `model = ctx.draft` would bind
+> to a plain string and nothing would ever update. Outside `render(ctx)`, pass the ref itself
+> instead: `model = draftRef`.
 
 `modelModifiers` changes what gets stored, the same way Vue's `.trim`, `.number` and `.lazy` do:
 
@@ -61,8 +63,8 @@ h("TextBox", { model = "search", modelModifiers = { lazy = true } }) -- updates 
 
 ## Keyboard and gamepad shortcuts
 
-`Rivue.useKeybind` binds keys or gamepad buttons for as long as the component is mounted, for
-example Escape and B to close a menu:
+`Rivue.useKeybind` binds keys or gamepad buttons for as long as the component is mounted. Here's
+Escape and B closing a menu:
 
 ```lua
 setup = function(_props, ctx)
@@ -73,12 +75,12 @@ setup = function(_props, ctx)
 end,
 ```
 
-It unbinds itself on unmount. If it should only work some of the time, pass
-`{ enabled = someRef }`.
+It unbinds itself on unmount, so there's nothing to clean up. If it should only work some of the
+time, pass `{ enabled = someRef }`.
 
-A gamepad player who opens a menu has to press the select button before any button responds.
-`Rivue.useGamepadFocus` selects one for them when the menu opens, and gives the selection back when
-it closes:
+Gamepad players have it rough: open a menu, and nothing responds until they press the select
+button. `Rivue.useGamepadFocus` fixes that by selecting a button for them when the menu opens, and
+giving the selection back when it closes:
 
 ```lua
 local PauseMenu = Rivue.defineComponent({
@@ -98,8 +100,9 @@ local PauseMenu = Rivue.defineComponent({
 
 ## model on your own components
 
-Your own components can take `model` too. For that, a component reads `modelValue` and emits
-`"update:modelValue"`, and `Rivue.defineModel()` does both for you, handing back a plain ref:
+Your own components can take `model` too. Under the hood, a component reads `modelValue` and emits
+`"update:modelValue"`, but you don't have to do either yourself. `Rivue.defineModel()` handles both
+and hands back a plain ref:
 
 ```lua
 local useModel = Rivue.defineModel()
@@ -124,7 +127,7 @@ h(Toggle, { model = musicEnabled })
 
 ## Directives
 
-Directives are small behaviours you switch on with a `v` prop:
+Directives are small behaviours you switch on with a `v` prop. These ones come built in:
 
 | Prop | Does |
 |---|---|
@@ -134,7 +137,7 @@ Directives are small behaviours you switch on with a `v` prop:
 | `vSelect = true` | selects the element for gamepad navigation |
 | `vDrag = true` | makes it draggable with mouse or touch |
 
-To add your own, register it with [`app:directive()`](../api/application.md#appdirective).
+Want one of your own? Register it with [`app:directive()`](../api/application.md#appdirective).
 
 ---
 

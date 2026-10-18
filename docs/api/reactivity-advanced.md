@@ -4,14 +4,15 @@
 
 **Learn it:** [Guide 2: State](../guide/02-state.md) · [Guide 9: Performance and debugging](../guide/09-performance-and-debugging.md)
 
-Lower-level reactivity for performance work and library code. Examples assume
+Lower-level reactivity, for performance work and library code. You won't need most of this day to
+day, but it's here when you do. Examples assume
 `local Rivue = require(game.ReplicatedStorage.RivueUI)`.
 
 ---
 
 ## shallowRef()
 
-A ref that only notices when `.value` is replaced, not when something inside it changes. Good for
+A ref that only notices when `.value` is replaced, not when something inside it changes. Great for
 big data you swap out whole, like a server response, and for values that shouldn't be proxied, like
 Instances or component definitions.
 
@@ -42,7 +43,8 @@ state.value = { count = 2 } -- triggers
 
 ## triggerRef()
 
-Tells everything using a [`shallowRef`](#shallowref) to update, after you changed what's inside it.
+Tells everything using a [`shallowRef`](#shallowref) to update, after you've changed what's inside
+it.
 
 ```lua signature
 function triggerRef<T>(ref: Ref<T>)
@@ -53,8 +55,8 @@ function triggerRef<T>(ref: Ref<T>)
 | `ref` | `Ref<T>` | | the ref whose contents changed |
 
 > [!NOTE]
-> Passing something that isn't a ref does nothing. It's only logged when `Rivue.debug.enabled` is
-> on.
+> Passing something that isn't a ref does nothing, and it's only logged when `Rivue.debug.enabled`
+> is on.
 
 ### Example
 
@@ -73,8 +75,8 @@ Rivue.triggerRef(inventory) -- prints 2
 
 ## customRef()
 
-A ref with your own rules for when it counts as changed, such as a value that only updates after
-the player stops typing.
+A ref with your own rules for when it counts as changed, like a value that only updates once the
+player stops typing.
 
 ```lua signature
 function customRef<T>(factory: (track: () -> (), trigger: () -> ()) -> {
@@ -173,7 +175,7 @@ state.nested.bar += 1 -- works
 
 ## isShallow()
 
-Whether a table came from `shallowReactive()` or `shallowReadonly()`.
+Checks whether a table came from `shallowReactive()` or `shallowReadonly()`.
 
 ```lua signature
 function isShallow(value: unknown): boolean
@@ -194,8 +196,8 @@ print(Rivue.isShallow(Rivue.reactive({}))) -- false
 
 ## toRaw()
 
-The plain table behind a reactive one. Read or pass data through it without tracking, for example
-when sending state to the server, or to use `table.*` functions.
+Gets the plain table behind a reactive one. Read or pass data through it without tracking, like
+when sending state to the server, or when you need `table.*` functions.
 
 ```lua signature
 function toRaw<T>(proxy: T): T
@@ -206,7 +208,8 @@ function toRaw<T>(proxy: T): T
 | `proxy` | `T` | | a reactive or read-only proxy; anything else is returned as is |
 
 > [!WARNING]
-> Writes to the raw table don't trigger anything, so the UI won't update from them.
+> Writes to the raw table don't trigger anything, so the UI won't update from them. Use it to read,
+> not to write.
 
 ### Example
 
@@ -225,7 +228,7 @@ table.sort(sorted)
 ## markRaw()
 
 Marks a table so Rivue never makes it reactive, even when it ends up inside reactive state. Use it
-for big static data and for tables another library owns.
+for big static data, and for tables another library owns.
 
 ```lua signature
 function markRaw<T>(value: T): T
@@ -250,8 +253,9 @@ print(Rivue.isReactive(state.items)) -- false
 
 ## effect()
 
-The building block under watchers and component renders: a function that runs again when what it
-read changes. In app code, use [`watchEffect()`](reactivity-core.md#watcheffect).
+The building block under watchers and component renders: a function that runs again when anything
+it read changes. In app code, you almost always want [`watchEffect()`](reactivity-core.md#watcheffect)
+instead.
 
 ```lua signature
 function effect(fn: () -> (), options: EffectOptions?): Effect
@@ -301,8 +305,8 @@ runner:stop()
 
 ## effectScope()
 
-Collects the computeds and watchers made inside it, so you can stop them all at once. Mostly for
-state that lives outside components, and for tests.
+Collects the computeds and watchers made inside it, so you can stop them all in one go. It's mostly
+for state that lives outside components, and for tests.
 
 ```lua signature
 function effectScope(detached: boolean?): EffectScope
@@ -347,8 +351,8 @@ scope:stop() -- stops the computed and both watchers
 
 ## getCurrentScope()
 
-The effect scope that's active right now, if any. Composables use it to check they were called
-somewhere that cleans up.
+Gets the effect scope that's active right now, if there is one. Composables use it to check they
+were called somewhere that cleans up after them.
 
 ```lua signature
 function getCurrentScope(): EffectScope?
@@ -376,8 +380,8 @@ end
 
 ## onScopeDispose()
 
-Runs cleanup when the current scope stops. In a component's `setup()` that's on unmount, which makes
-it the version of `onUnmounted` that also works in stores and tests.
+Runs cleanup when the current scope stops. In a component's `setup()`, that's on unmount, which
+makes it the version of `onUnmounted` that also works in stores and tests.
 
 ```lua signature
 function onScopeDispose(fn: () -> (), failSilently: boolean?)
@@ -389,8 +393,8 @@ function onScopeDispose(fn: () -> (), failSilently: boolean?)
 | `failSilently` | `boolean?` | `false` | skip the debug log when there's no scope |
 
 > [!WARNING]
-> Outside a scope it does nothing and the cleanup never runs. The only sign is a log when
-> `Rivue.debug.enabled` is on.
+> Outside a scope, it does nothing and the cleanup never runs. The only sign is a log when
+> `Rivue.debug.enabled` is on, so be careful.
 
 ### Example
 

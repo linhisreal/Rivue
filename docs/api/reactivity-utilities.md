@@ -4,14 +4,14 @@
 
 **Learn it:** [Guide 2: State](../guide/02-state.md)
 
-Checks and conversions between refs, reactive tables and plain values. Examples assume
-`local Rivue = require(game.ReplicatedStorage.RivueUI)`.
+Small helpers for checking and converting between refs, reactive tables and plain values. Examples
+assume `local Rivue = require(game.ReplicatedStorage.RivueUI)`.
 
 ---
 
 ## isRef()
 
-Whether a value is a ref. Computeds count.
+Checks whether a value is a ref. Computeds count too.
 
 ```lua signature
 function isRef(value: unknown): boolean
@@ -33,7 +33,8 @@ print(Rivue.isRef(1)) -- false
 
 ## unref()
 
-The value inside a ref, or the value itself if it isn't one. Use it in functions that take either.
+Gets the value inside a ref, or the value itself if it isn't one. Handy in functions that take
+either.
 
 ```lua signature
 function unref<T>(value: T | Ref<T>): T
@@ -58,8 +59,8 @@ print(double(Rivue.ref(3))) -- 6
 
 ## toRef()
 
-A ref linked to one field of a table: reading or writing the ref reads or writes the field. Use it
-to hand a single prop or field to a composable that expects a ref.
+Makes a ref linked to one field of a table, so reading or writing the ref reads or writes the field.
+Use it to hand a single prop or field to a composable that expects a ref.
 
 ```lua signature
 function toRef<K, V>(object: { [K]: V }, key: K): Ref<V>
@@ -85,7 +86,7 @@ state.foo += 1
 print(fooRef.value) -- 3
 ```
 
-Keeping a prop reactive inside setup:
+Keeping a prop reactive inside setup looks like this:
 
 ```lua
 local Label = Rivue.defineComponent({
@@ -104,7 +105,8 @@ local Label = Rivue.defineComponent({
 
 ## toValue()
 
-The value from a plain value, a ref or a getter. Composables use it to accept any of the three.
+Gets the value out of a plain value, a ref or a getter. Composables use it to accept any of the
+three.
 
 ```lua signature
 function toValue<T>(source: T | Ref<T> | () -> T): T
@@ -131,15 +133,15 @@ print(useDoubled(10).value) -- 20
 
 ### Details
 
-- Like [`unref()`](#unref), but it also calls functions. Read it inside a computed or watcher
-  source so the read is tracked.
+- Like [`unref()`](#unref), except it calls functions too. Read it inside a computed or watcher
+  source so the read gets tracked.
 
 ---
 
 ## toRefs()
 
 Turns each field of a reactive table into its own linked ref, so you can return or pass the fields
-separately without losing reactivity.
+around separately without losing reactivity.
 
 ```lua signature
 function toRefs<K, V>(object: { [K]: V }): { [K]: Ref<V> }
@@ -152,7 +154,7 @@ function toRefs<K, V>(object: { [K]: V }): { [K]: Ref<V> }
 **Returns** a plain table with one linked ref per field.
 
 > [!NOTE]
-> Only the fields that exist when you call it get a ref. Fields added later aren't included.
+> Only the fields that exist when you call it get a ref. Fields added later are left out.
 
 ### Example
 
@@ -170,8 +172,8 @@ position.x.value = 10 -- still reactive
 
 ## proxyRefs()
 
-Lets you use a table of refs without writing `.value`. `render(ctx)` uses it for what `setup()`
-returns.
+Lets you use a table of refs without writing `.value` everywhere. It's what `render(ctx)` uses for
+whatever `setup()` returns.
 
 ```lua signature
 function proxyRefs<T>(object: T): T
@@ -199,7 +201,7 @@ print(count.value) -- 5
 
 ## isProxy()
 
-Whether a table is any kind of reactive or read-only proxy.
+Checks whether a table is any kind of reactive or read-only proxy.
 
 ```lua signature
 function isProxy(value: unknown): boolean
@@ -221,8 +223,8 @@ print(Rivue.isProxy({})) -- false
 
 ## isReactive()
 
-Whether a table is reactive: made by `reactive()` or `shallowReactive()`, or a read-only view of
-one.
+Checks whether a table is reactive: made by `reactive()` or `shallowReactive()`, or a read-only
+view of one.
 
 ```lua signature
 function isReactive(value: unknown): boolean
@@ -243,7 +245,7 @@ print(Rivue.isReactive({})) -- false
 
 ## isReadonly()
 
-Whether a table is a read-only view.
+Checks whether a table is a read-only view.
 
 ```lua signature
 function isReadonly(value: unknown): boolean

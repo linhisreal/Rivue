@@ -2,10 +2,13 @@
 
 # 2. State
 
-Rivue has three kinds of reactive state. Which one you pick matters less than where you read it.
-Lists and copied-out fields each have one catch.
+Keep values that update the UI for you. Rivue has three kinds of reactive state, but honestly,
+which one you pick matters a lot less than where you read it. Lists and copied-out fields each have
+one catch, and we'll get to both.
 
 ## ref, reactive and computed
+
+Here's the short version of each:
 
 | | Holds | Read / write | Use it for |
 |---|---|---|---|
@@ -26,14 +29,14 @@ end)
 print(label.value) -- "Grace: 10 coins"
 ```
 
-Computeds are cached. Reading `label.value` ten times runs the function once, and it only runs
-again after something it read has changed.
+Computeds are cached, so they're cheap to read. Reading `label.value` ten times runs the function
+once, and it only runs again after something it read has changed.
 
 ## Reads during render are tracked
 
-While a render function runs (or a computed, or a watcher), Rivue writes down everything it reads.
-Change one of those values later and that function runs again. Change something it never read and
-nothing happens.
+This is the one idea the rest of Rivue is built on. While a render function runs (or a computed,
+or a watcher), Rivue writes down everything it reads. Change one of those values later and that
+function runs again. Change something it never read, and nothing happens.
 
 ```mermaid
 sequenceDiagram
@@ -44,7 +47,7 @@ sequenceDiagram
     S-->>R: count.value = 2 → render runs again
 ```
 
-Most "why didn't my UI update?" questions come down to this:
+Almost every "why didn't my UI update?" question comes down to this:
 
 ```lua
 setup = function()
@@ -58,8 +61,9 @@ render = function(ctx)
 end,
 ```
 
-The same goes for fields copied out of a `reactive` table. `local name = player.name` is a plain
-string from then on. To hand the fields around separately, turn them into linked refs first:
+The same goes for fields copied out of a `reactive` table. Once you write
+`local name = player.name`, `name` is just a plain string, and it won't ever change again. If you
+want to hand the fields around separately, turn them into linked refs first:
 
 ```lua
 local player = Rivue.reactive({ name = "Ada", level = 1 })
@@ -72,7 +76,7 @@ print(player.level) -- 2
 ## Changing lists
 
 `table.insert`, `table.remove` and `table.sort` write straight to the table behind the proxy, so
-nothing notices. `Rivue.array` has the same operations, and it does tell the UI:
+nothing notices the change. `Rivue.array` has the same operations, except it actually tells the UI:
 
 ```lua
 local array = Rivue.array
@@ -87,8 +91,9 @@ array.sort(items.value, function(a, b)
 end)
 ```
 
-Looping has a catch too. Luau's `pairs` and `ipairs` skip proxies, so loop with
-`for k, v in state do` or `for i = 1, #list do` instead.
+> [!NOTE]
+> Looping has a catch too. Luau's `pairs` and `ipairs` see an empty table on a proxy, so loop with
+> `for k, v in state do` or `for i = 1, #list do` instead.
 
 ---
 

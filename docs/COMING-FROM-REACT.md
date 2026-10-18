@@ -2,21 +2,22 @@
 
 # Coming from React-lua or Fusion
 
-All three build UI as a tree of Instances. They differ in what runs when a value changes. This
-page compares React-lua (Roact's maintained successor) and Fusion 0.3, the latest version.
+Switching libraries is less scary than it sounds. All three build UI as a tree of Instances, and
+the real difference is what runs when a value changes. This page compares React-lua (Roact's
+maintained successor) and Fusion 0.3, the latest version.
 
 ![what one state change touches in React-lua, Fusion and Rivue](assets/diagrams/update-models.webp)
 
-React-lua follows React: a state change re-runs the component's render and everything under it.
-`React.memo` and bindings are how you cut that cost.
+* React-lua: follows React. A state change re-runs the component's render and everything under it,
+  and `React.memo` and bindings are how you cut that cost.
+* Fusion: tracks state per value and writes Instance properties directly, so nothing re-renders.
+  Components are plain functions that take a `scope`, and props, events and lifecycle are
+  conventions you build yourself.
+* Rivue: does what Vue does. It tracks state per value like Fusion, but keeps React-style
+  components with props, events, slots and lifecycle hooks. A change only re-runs the components
+  whose render actually read that value.
 
-Fusion tracks state per value and writes Instance properties directly, so nothing re-renders.
-Components are plain functions that take a `scope`; props, events and lifecycle are conventions
-you build yourself.
-
-Rivue does what Vue does. It tracks state per value like Fusion, and keeps React-style components
-with props, events, slots and lifecycle hooks. A change re-runs only the components whose render
-read that value.
+In other words, we tried to take the best bit of each.
 
 ## The same counter in each
 
@@ -70,10 +71,14 @@ local Counter = Rivue.defineComponent({
 })
 ```
 
-Rivue's version is the longest. In return, `setup` runs once, so there are no hook rules, and
-`render` stays current without `Computed` wrappers.
+Yes, Rivue's version is the longest, and we're not going to pretend otherwise. What you get in
+return is that `setup` runs once, so there are no hook rules, and `render` stays up to date without
+any `Computed` wrappers.
 
 ## API map
+
+Know what you'd write in React-lua or Fusion? Find it here, and the Rivue version is in the last
+column.
 
 | React-lua | Fusion | Rivue |
 |---|---|---|
@@ -104,36 +109,39 @@ Rivue's version is the longest. In return, `setup` runs once, so there are no ho
 
 ## What works differently
 
+A handful of habits you'll need to unlearn. Don't worry, most of them make your life easier.
+
 ### Children are a list
 
-React-lua names children with dictionary keys. Rivue takes a list and keeps `LayoutOrder` in
-render order for you. Give list items a `key`, and anything you'll look up later a `Name`.
+React-lua names children with dictionary keys. Rivue takes a plain list instead, and keeps
+`LayoutOrder` in render order for you. Give list items a `key`, and give anything you'll look up
+later a `Name`.
 
 ### setup runs once
 
-State and watchers are created once, in `setup`. `render` describes the UI and re-runs when state
-it read changes. Rivue tracks dependencies itself, so there are no hook rules and no dependency
-arrays.
+State and watchers are created once, in `setup`. `render` describes the UI and re-runs whenever
+state it read changes. Rivue tracks dependencies on its own, so there are no hook rules and no
+dependency arrays to forget.
 
 ### Writes are batched
 
-Change several values in a row and each affected component re-renders once. If you need the
-updated Instances right away, `Rivue.nextTick()` waits for the re-render.
+Change several values in a row and each affected component still re-renders only once. Need the
+updated Instances right away? `Rivue.nextTick()` waits for the re-render.
 
 ### Styling has classes
 
-Register style classes with `app:styles()` and write `class = "button"` instead of repeating
-properties on every button. Classes can carry hover, pressed and per-device variants
+Register style classes with `app:styles()`, then write `class = "button"` instead of repeating the
+same properties on every button. Classes can carry hover, pressed and per-device variants too
 ([Guide 6](guide/06-styling-and-layout.md)).
 
 ### Lists change through Rivue.array
 
-`table.insert` on reactive state goes unnoticed. Use `Rivue.array.push`, `removeWhere`, `sort` and
-the rest.
+`table.insert` on reactive state goes completely unnoticed. Use `Rivue.array.push`, `removeWhere`,
+`sort` and friends instead.
 
 ## Tooling
 
-Your Roblox tools carry over.
+Good news: all your Roblox tools carry over.
 
 | | React-lua / Fusion projects | Rivue |
 |---|---|---|
@@ -143,5 +151,6 @@ Your Roblox tools carry over.
 | Tests | TestEZ, Jest-Lua | either runner: mount, `Rivue.testing.trigger`, `Rivue.nextTick()` ([Guide 16](guide/16-testing-ui.md)) |
 | Types and formatting | luau-lsp, StyLua | luau-lsp, StyLua; Rivue is `--!strict` with exported types |
 
-Selene can't parse the Luau `const` declarations Rivue uses yet, so exclude the Rivue folder (or
-your whole `Packages` folder) from Selene.
+> [!NOTE]
+> Selene can't parse the Luau `const` declarations Rivue uses yet, so exclude the Rivue folder (or
+> your whole `Packages` folder) from Selene. Sorry about that!

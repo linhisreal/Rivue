@@ -2,13 +2,13 @@
 
 # 12. Writing composables
 
-When two components need the same logic, put it in a composable: a `use*` function called from
-`setup`. This chapter builds a countdown step by step, then covers cleanup, a debounced ref and
-loading data.
+Write logic once, and use it in as many components as you like. When two components need the same
+logic, put it in a composable: a `use*` function you call from `setup`. This chapter builds a
+countdown step by step, then covers cleanup, a debounced ref and loading data.
 
 ## From component to composable
 
-Start with a round timer:
+A round timer makes a good first composable:
 
 ```lua
 local RoundTimer = Rivue.defineComponent({
@@ -26,7 +26,8 @@ local RoundTimer = Rivue.defineComponent({
 })
 ```
 
-When a sale banner needs the same countdown, move it into a composable:
+Now a sale banner needs the exact same countdown. Rather than copy and paste it, move it into a
+composable:
 
 ```lua
 -- UI/composables/useCountdown.luau
@@ -39,7 +40,7 @@ local function useCountdown(seconds: number)
 end
 ```
 
-Both components call it in `setup`:
+Then both components just call it in `setup`:
 
 ```lua
 -- RoundTimer
@@ -56,8 +57,11 @@ end,
 ![each call to a composable makes its own state](../assets/diagrams/composable-calls.webp)
 
 Whatever a composable creates during `setup` belongs to the component that called it, and stops
-when that component unmounts. Each call also makes new state. Two components that need the same
-state, rather than the same logic, need a store instead ([chapter 14](14-state-architecture.md)).
+when that component unmounts.
+
+> [!NOTE]
+> Each call makes brand new state. If two components need the same *state*, rather than the same
+> logic, you want a store instead ([chapter 14](14-state-architecture.md)).
 
 ## Accept a ref, not only a number
 
@@ -84,8 +88,8 @@ local function useCountdown(seconds: Rivue.MaybeRefOrGetter<number>)
 end
 ```
 
-`toValue` unwraps a ref, calls a getter, and passes plain values through. Used inside the `watch`
-source, it also tracks the read, so all three of these work:
+`toValue` unwraps a ref, calls a getter, and passes plain values straight through. Inside the
+`watch` source, it tracks the read too, so all three of these work:
 
 ```lua
 useCountdown(90) -- a fixed number
@@ -97,7 +101,7 @@ end)
 
 ## Return the ref itself
 
-Return the ref, not its `.value`. A returned `.value` is a number that never changes:
+Return the ref, not its `.value`. A returned `.value` is just a number, and it'll never change:
 
 ```lua
 setup = function()
@@ -109,7 +113,7 @@ render = function(ctx)
 end,
 ```
 
-With several values, return a table of refs and functions, like
+Got several values? Return a table of refs and functions, like
 `{ data = data, loading = loading, refresh = refresh }`.
 
 ## Clean up your own connections
@@ -137,13 +141,13 @@ local function usePartTouched(part: BasePart)
 end
 ```
 
-`onUnmounted` would only work inside a component. `onScopeDispose` also works when the composable
-runs in a store or in a test's [`effectScope`](../api/reactivity-advanced.md#effectscope).
+Why not `onUnmounted`? Because that only works inside a component. `onScopeDispose` also works when
+the composable runs in a store, or in a test's [`effectScope`](../api/reactivity-advanced.md#effectscope).
 
 ## A debounced ref with customRef
 
-`customRef` lets you decide when a ref tells its readers it changed. This one waits until the
-player stops typing, for a search box:
+`customRef` lets you decide exactly when a ref tells its readers it changed. This one waits until
+the player stops typing, which is perfect for a search box:
 
 ```lua
 local function useDebounced<T>(initial: T, delaySeconds: number)
@@ -172,7 +176,7 @@ local function useDebounced<T>(initial: T, delaySeconds: number)
 end
 ```
 
-It works anywhere a ref does, `model` included:
+It works anywhere a ref does, and yes, that includes `model`:
 
 ```lua
 setup = function()
@@ -190,11 +194,12 @@ end,
 ## Loading data
 
 A loader needs data, loading and error refs, plus a way to load again. The awkward part is answers
-that arrive out of order, when the player switches pages faster than the server replies:
+that arrive out of order, which happens when the player switches pages faster than the server can
+reply:
 
 ![an old answer arriving after a newer one](../assets/diagrams/stale-response.webp)
 
-`Rivue.useAsync` handles that: it keeps only the newest answer, and it holds a surrounding
+`Rivue.useAsync` handles that for you. It keeps only the newest answer, and it holds a surrounding
 `Suspense` on its fallback until the data arrives. For RivueRemote calls, `Remote.useRequest` wraps
 it and puts request errors in `error`:
 
@@ -210,7 +215,7 @@ local function useShopPage(page: Rivue.Ref<number>)
 end
 ```
 
-For async work that isn't a Remote call, pass your own function to `useAsync`:
+For async work that isn't a Remote call, just pass your own function to `useAsync`:
 
 ```lua
 -- in setup: the player's headshot, for an avatar ImageLabel

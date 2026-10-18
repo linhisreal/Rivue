@@ -4,7 +4,7 @@
 
 **Learn it:** [Guide 1: Introduction](../guide/01-introduction.md) · [Guide 6: Styling and layout](../guide/06-styling-and-layout.md)
 
-Creating, configuring and mounting an app. Examples assume:
+Create an app, configure it, and get it on screen. Examples assume:
 
 ```lua
 local Rivue = require(game.ReplicatedStorage.RivueUI)
@@ -17,7 +17,7 @@ local Players = game:GetService("Players")
 ## createApp()
 
 Creates an app from your root component. Configure it (styles, global components, plugins), then
-mount it; nothing renders before that.
+mount it. Nothing renders until you do.
 
 ```lua signature
 function createApp(root: ComponentDef | VNode, options: AppOptions?): App
@@ -49,7 +49,7 @@ local lobby = Rivue.createApp(h(App, { title = "Waiting for players" })) -- with
 
 ## mount()
 
-Creates an app and mounts it in one call: the same as `createApp(root, options):mount(parent)`.
+Creates an app and mounts it in one go. It's the same as `createApp(root, options):mount(parent)`.
 
 ```lua signature
 function mount(root: ComponentDef | VNode, parent: Instance, options: AppOptions?): App
@@ -75,8 +75,8 @@ local app = Rivue.mount(Hud, screen)
 
 ## app:mount()
 
-Renders the app inside any Instance: a ScreenGui, a Frame, a SurfaceGui or a BillboardGui. For the
-usual full-screen case, use [`mountToPlayerGui()`](#appmounttoplayergui).
+Renders the app inside any Instance you like: a ScreenGui, a Frame, a SurfaceGui or a
+BillboardGui. For the usual full-screen case, use [`mountToPlayerGui()`](#appmounttoplayergui).
 
 ```lua signature
 function App:mount(container: Instance): MountedState
@@ -107,7 +107,7 @@ Rivue.createApp(Sign):mount(surface)
 
 _yields_
 
-The usual way to show an app: creates a ScreenGui named `AppRoot` in the player's PlayerGui and
+The usual way to show an app. It creates a ScreenGui named `AppRoot` in the player's PlayerGui, and
 mounts into it.
 
 ```lua signature
@@ -133,8 +133,8 @@ Rivue.createApp(Hud):mountToPlayerGui(Players.LocalPlayer)
 
 ## app:unmount()
 
-Takes the app off screen and cleans up: unmount hooks run, watchers stop, and its Instances are
-destroyed or returned to the pool.
+Takes the app off screen and cleans everything up. Unmount hooks run, watchers stop, and its
+Instances are destroyed or returned to the pool.
 
 ```lua signature
 function App:unmount()
@@ -154,7 +154,7 @@ app:unmount() -- e.g. when leaving the lobby
 
 ## app:onUnmount()
 
-Runs a callback when the app unmounts. Plugins use it to release what they set up.
+Runs a callback when the app unmounts. Plugins use it to release whatever they set up.
 
 ```lua signature
 function App:onUnmount(callback: () -> ()): App
@@ -180,7 +180,7 @@ end)
 ## app:component()
 
 Registers a component by name for the whole app, so any render can write `h("Icon")` without
-requiring it. For small pieces used everywhere, like icons and buttons.
+requiring it first. Great for small pieces you use everywhere, like icons and buttons.
 
 ```lua signature
 function App:component(name: string, component: ComponentDef): App
@@ -221,9 +221,9 @@ Rivue.createApp(App):component("Icon", Icon):mountToPlayerGui(Players.LocalPlaye
 
 ## app:styles()
 
-Registers app-wide style classes, which any element can use with the
-[`class`](render-function.md#element-props) prop. Usually called once with your `styles.luau`
-module.
+Registers app-wide style classes, which any element can then use with the
+[`class`](render-function.md#element-props) prop. You'll usually call it once, with your
+`styles.luau` module.
 
 ```lua signature
 function App:styles(styles: { [className: string]: { [prop: string]: any } }): App
@@ -233,7 +233,7 @@ function App:styles(styles: { [className: string]: { [prop: string]: any } }): A
 |---|---|---|---|
 | `styles` | `{ [string]: table }` | | class name to a table of props; calling again adds classes and replaces ones with the same name |
 
-Each class can also hold these variants, each a table of props:
+Each class can also hold these variants, and each one is a table of props:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -287,8 +287,8 @@ function App:directive(name: string, directive: Directive): App
 | `directive` | `Directive` | | its hooks; see [directives.register()](directives.md#directivesregister) |
 
 > [!NOTE]
-> Directives are global: this is the same as `directives.register()`. It's on the app so plugins
-> can register through it.
+> Directives are global, so this is the same as `directives.register()`. It lives on the app so
+> plugins can register through it.
 
 ### Example
 
@@ -321,8 +321,8 @@ app:directive("hover-scale", {
 
 ## app:use()
 
-Installs a plugin: a bundle of setup, such as registering components, directives and provided
-values in one call.
+Installs a plugin, which is just a bundle of setup, like registering components, directives and
+provided values in one call.
 
 ```lua signature
 function App:use(plugin: Plugin, ...: any): App
@@ -353,7 +353,7 @@ Rivue.createApp(h("Frame")):use(LocalePlugin, "en")
 ## app:provide()
 
 Makes a value available to every component in the app through [`inject()`](component.md#inject).
-For app-wide services like a theme or a sound player.
+Use it for app-wide services, like a theme or a sound player.
 
 ```lua signature
 function App:provide(key: unknown, value: unknown): App
@@ -387,7 +387,7 @@ Rivue.createApp(CoinLabel):provide("playerData", PlayerData):mountToPlayerGui(Pl
 ## app:runWithContext()
 
 Runs a function as if it were inside the app, so [`inject()`](component.md#inject) works there.
-For plugins, stores and services that run outside components.
+Handy for plugins, stores and services that run outside components.
 
 ```lua signature
 function App:runWithContext<T>(fn: () -> T): T
@@ -447,8 +447,8 @@ Frame "Root"
 
 ## app:rerender() / app:swapRoot()
 
-Throws the current UI away and mounts again into the same container, optionally with a different
-root. For swapping whole screens; to update the UI, change state instead.
+Throws the current UI away and mounts again into the same container, with a different root if you
+like. It's for swapping whole screens. To just update the UI, change state instead.
 
 ```lua signature
 function App:rerender(newRoot: VNode?): MountedState
@@ -460,7 +460,7 @@ function App:swapRoot(newRoot: VNode): MountedState
 | `newRoot` | `VNode` | the current root | what to mount instead |
 
 > [!WARNING]
-> All component state is lost. Both error when the app isn't mounted.
+> All component state is lost. Both of them error when the app isn't mounted.
 
 ### Example
 
@@ -478,8 +478,8 @@ app:swapRoot(h(Match)) -- when the match starts
 
 ## app.config.errorHandler
 
-Receives every error that no [`onErrorCaptured()`](lifecycle.md#onerrorcaptured) stopped. A good
-place to send errors to your analytics.
+Receives every error that no [`onErrorCaptured()`](lifecycle.md#onerrorcaptured) stopped. It's a
+good place to send errors to your analytics.
 
 ```lua signature
 app.config.errorHandler: ((err: string, instance: ComponentInstance?, info: string) -> ())?
@@ -511,8 +511,8 @@ end
 
 ## app.config.warnHandler
 
-Receives Rivue's Studio warnings instead of printing them, so you can collect them or fail a test
-run on any warning.
+Receives Rivue's Studio warnings instead of printing them, so you can collect them, or fail a test
+run on any warning at all.
 
 ```lua signature
 app.config.warnHandler: ((message: string, instance: ComponentInstance?, trace: string) -> ())?
@@ -574,8 +574,8 @@ app.config.devtools: boolean?
 ```
 
 > [!WARNING]
-> Set it before `app:mount()`. Every render writes attributes, which costs an engine call each, so
-> keep it off in live games: `game:GetService("RunService"):IsStudio()`.
+> Set it before `app:mount()`. Every render writes attributes, and each one costs an engine call,
+> so keep it off in live games: `game:GetService("RunService"):IsStudio()`.
 
 ### Example
 
@@ -617,7 +617,7 @@ render. Writing them adds no dependencies, so it doesn't change what re-renders.
 
 ## app.config.performance
 
-Marks each component's `setup`, render and patch in Roblox's MicroProfiler, as Vue's
+Marks each component's `setup`, render and patch in Roblox's MicroProfiler, the same way Vue's
 `app.config.performance` does for the browser's tools.
 
 ```lua signature
@@ -643,9 +643,9 @@ app:mountToPlayerGui(Players.LocalPlayer)
 
 ## Pooling options
 
-The `options` of `createApp()` and `mount()`. Turn pooling on for UI that creates and removes many
-Instances, like feeds, inventories and damage numbers: removed Instances are reset and reused
-instead of destroyed.
+The `options` of `createApp()` and `mount()`. Turn pooling on for UI that creates and removes lots
+of Instances, like feeds, inventories and damage numbers. Removed Instances are then reset and
+reused instead of destroyed.
 
 ```lua signature
 type AppOptions = {

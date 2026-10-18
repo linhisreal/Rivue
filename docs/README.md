@@ -5,23 +5,25 @@
 <h1 align="center">Rivue Guide</h1>
 
 <p align="center">
-  How to build Roblox UI with Rivue, from your first component to testing it.
+  Everything you need to build Roblox UI with Rivue, from your very first button to testing the whole screen.
 </p>
 
 | Page | What's in it |
 |---|---|
-| [Installation](INSTALLATION.md) | Add Rivue with Wally, pesde, Rojo or a Studio model file |
-| [Guide](GUIDE.md) | Chapters 1 to 11 teach the basics, 12 to 17 go further |
-| [Examples](../examples) | Counter, todo list, inventory, modal, tabs, shop, HUD and a routed game menu, all tested |
-| [API reference](API.md) | Every function, prop and component, each with an example |
-| [Coming from Vue](VUE.md) | Cheat sheet from Vue templates to Luau |
-| [Coming from React-lua or Fusion](COMING-FROM-REACT.md) | API map and what works differently |
-| [DevTools](DEVTOOLS.md) | Studio plugin for the live component tree, state and renders |
-| [Architecture](ARCHITECTURE.md) | How the renderer and reactivity work, for contributors |
+| [Installation](INSTALLATION.md) | Get Rivue into your game with Wally, pesde, Rojo or a plain Studio model |
+| [Guide](GUIDE.md) | Chapters 1 to 11 teach the basics, 12 to 17 are for when you want more |
+| [Examples](../examples) | Counter, todo list, inventory, modal, tabs, shop, HUD and a routed game menu, all tested and ready to copy |
+| [API reference](API.md) | Every function, prop and component, and each one comes with an example |
+| [Coming from Vue](VUE.md) | A cheat sheet for turning Vue templates into Luau |
+| [Coming from React-lua or Fusion](COMING-FROM-REACT.md) | What maps to what, and what works differently |
+| [DevTools](DEVTOOLS.md) | A Studio plugin that shows the live component tree, state and renders |
+| [Architecture](ARCHITECTURE.md) | How the renderer and reactivity work under the hood, mostly for contributors |
 
 ## I want to…
 
-Each row links the chapter that teaches it, the API entry and an example that does it.
+Already know what you're after? Find it below. Each row points at the chapter that teaches it, the
+API entry, and an example that already does it.
+
 
 | I want to… | Learn it | Look it up | See it working |
 |---|---|---|---|

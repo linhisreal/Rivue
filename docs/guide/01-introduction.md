@@ -2,22 +2,22 @@
 
 # 1. Introduction
 
-This page gets a button on screen that counts its clicks, and shows the shape every component in
-these docs follows.
+Put a button on screen that counts its own clicks. Along the way you'll meet the shape every
+component in these docs follows, so it's worth a careful read.
 
 ## The idea
 
-Without a framework you create Instances and keep them in sync by hand: the coins change, so
-something has to find the label and set its `Text`, and the same again for every value on every
-screen.
+Without a framework, you create Instances and keep them in sync by hand. The coins change, so
+something has to go find the label and set its `Text`, and then do the same again for every value
+on every screen. It gets old fast.
 
-With Rivue you describe what the UI looks like for the current state. When the state changes, Rivue
-compares the new description with the last one and writes only the properties that differ, so
-there's no `label.Text = ...` in your code.
+With Rivue, you describe what the UI should look like for the current state, and that's it. When
+the state changes, Rivue compares the new description with the last one and writes only the
+properties that actually differ. You'll never write `label.Text = ...` again.
 
 ```mermaid
 flowchart LR
-    S["State<br/>coins = 10"] --> R["render()<br/>describes the UI"]
+    S["State<br/>coins = 10"]:::start --> R["render()<br/>describes the UI"]
     R --> V["Virtual tree<br/>(vnodes)"]
     V --> P["Rivue diffs it<br/>with the last one"]
     P --> I["Instances<br/>only changes are written"]
@@ -26,8 +26,8 @@ flowchart LR
 
 ## Your first component
 
-Put Rivue in `ReplicatedStorage` (see [Installation](../INSTALLATION.md)), then add a
-LocalScript:
+1. Put Rivue in `ReplicatedStorage` (see [Installation](../INSTALLATION.md)).
+2. Add a LocalScript with the code below.
 
 ```lua {9,19} /ctx/
 -- StarterPlayerScripts/Hud.client.luau
@@ -61,9 +61,14 @@ local Counter = Rivue.defineComponent({
 Rivue.createApp(Counter):mountToPlayerGui(Players.LocalPlayer)
 ```
 
-Press Play and click. The text counts up.
+3. Press Play and click the button.
+
+The text counts up with every click. And you're done, that's your first component!
 
 ## The two halves of a component
+
+Every component is split into two parts, and knowing which part runs when will save you a lot of
+head-scratching later.
 
 ```mermaid
 flowchart LR
@@ -76,19 +81,21 @@ flowchart LR
     Setup -- "returns { count, increment }" --> Render
 ```
 
-`setup()` runs once, when the component appears. State goes there, along with anything that should
-live as long as the component does. `render(ctx)` runs again every time state it read changes, so
-it only describes UI: no connections, no server calls, no changing state.
+* `setup()`: runs once, when the component appears. State goes here, along with anything that
+  should live as long as the component does.
+* `render(ctx)`: runs again every time state it read changes. Because of that, it should only
+  describe UI. No connections, no server calls, and no changing state.
 
-What render gets as `ctx` is whatever setup returned, with refs already unwrapped (`ctx.count`,
-not `ctx.count.value`). After that come the component's props, then helpers like `ctx.emit`.
+What render gets as `ctx` is whatever setup returned, with refs already unwrapped for you
+(`ctx.count`, not `ctx.count.value`). After that come the component's props, then helpers like
+`ctx.emit`.
 
 `createApp(Counter):mountToPlayerGui(player)` creates a ScreenGui in the player's PlayerGui and
-renders into it. `app:mount(instance)` renders into any other Instance.
+renders into it. Want it somewhere else? `app:mount(instance)` renders into any Instance you like.
 
 > [!NOTE]
 > Tiny components can skip the table and return the render function straight from `setup`. A few
-> API examples do that. The rest of these docs stick to `setup` + `render`.
+> API examples do that to save space, but the rest of these docs stick to `setup` + `render`.
 
 ---
 

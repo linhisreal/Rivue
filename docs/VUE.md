@@ -4,10 +4,13 @@
 
 # Rivue for Vue developers
 
-If you know Vue 3, you know most of Rivue. It's Vue's runtime (reactivity, components, the virtual
-DOM) rewritten in Luau, with Vue's names wherever the idea carries over. What's missing is the
-template compiler: you write the render function a template would compile to, made of `h()`
-calls, and Rivue turns it into Roblox Instances instead of DOM nodes.
+Good news: if you know Vue 3, you already know most of Rivue. It's Vue's runtime (reactivity,
+components, the virtual DOM) rewritten in Luau, and we kept Vue's names anywhere the idea carries
+over.
+
+The one big thing missing is the template compiler. You write the render function a template would
+have compiled to, made of `h()` calls, and Rivue turns it into Roblox Instances instead of DOM
+nodes.
 
 ```mermaid
 flowchart LR
@@ -20,6 +23,9 @@ flowchart LR
 ```
 
 ## Templates to render functions
+
+Think of this table as a phrasebook. Find the template bit you'd normally write on the left, and
+the Luau that does the same thing is on the right.
 
 | Vue template | Rivue |
 |--------------|-------|
@@ -91,13 +97,18 @@ local Counter = Rivue.defineComponent({
 })
 ```
 
-`setup` returns what `render(ctx)` can use, the way `<script setup>` exposes its bindings to the
-template, and `ctx` unwraps refs the way a template does. This is the form the docs use. Two
-shorter forms also work: `setup` can return the render function itself, and
-`Rivue.defineComponent(function(props, ctx) ... end, { name = "Counter" })` takes only a setup
-function.
+`setup` returns whatever `render(ctx)` gets to use, the same way `<script setup>` exposes its
+bindings to the template. `ctx` even unwraps refs for you, just like a template does.
+
+That's the form these docs use everywhere, but two shorter forms work too:
+
+* `setup` can return the render function itself.
+* `Rivue.defineComponent(function(props, ctx) ... end, { name = "Counter" })` takes only a setup
+  function.
 
 ## Same names, same behaviour
+
+Everything here works the way you'd expect from Vue, so there's nothing new to learn.
 
 | Area | APIs |
 |------|------|
@@ -112,18 +123,22 @@ function.
 
 ## Differences to know
 
+Here's where Rivue stops being a straight copy. None of these are hard, but they will bite you once
+if you don't know about them.
+
 ### Proxies and Luau
 
-`.value` and reactive proxies behave as in Vue. Two Luau gaps change how you loop and edit lists:
+`.value` and reactive proxies behave just like they do in Vue. Luau has two gaps, though, and they
+change how you loop over and edit lists:
 
 > [!WARNING]
 > Luau has no `__pairs` or `__ipairs`, so `pairs()`, `ipairs()` and `next()` see an empty table on
 > a reactive proxy. Loop with `for k, v in state do` or a numeric loop.
 
 > [!WARNING]
-> `table.insert` and `table.remove` go around the proxy, so nothing re-renders. Where you'd reach
-> for JavaScript's array methods, use [`Rivue.array`](api/array.md) (`push`, `splice`,
-> `removeWhere`, `sort` and the rest).
+> `table.insert` and `table.remove` sneak around the proxy, so nothing re-renders. Anywhere you'd
+> reach for JavaScript's array methods, use [`Rivue.array`](api/array.md) instead (`push`,
+> `splice`, `removeWhere`, `sort` and the rest).
 
 ### No compiler
 
@@ -135,39 +150,47 @@ keys cover what static hoisting does in Vue.
 
 ### Instances instead of the DOM
 
-Element types are Roblox ClassNames, and props are Instance properties and events. Styling is
-properties too, grouped into `class` styles, plus modifier props like `cornerRadius`, `padding`
-and `layout`.
+Element types are Roblox ClassNames, and props are Instance properties and events. Styling is just
+properties too, grouped into `class` styles, plus a few modifier props like `cornerRadius`,
+`padding` and `layout`.
 
 > [!IMPORTANT]
 > There's no cascade. A class styles the element it's on and nothing else, so children don't
-> inherit text colour or font from a parent's class.
+> inherit text colour or font from their parent's class.
 
 Events follow Roblox. `onClick` connects `Activated`, and `onX` connects the event `X`, or the
-changed signal of property `X` when there's no such event.
+changed signal of property `X` when there's no event by that name.
 
 ### Transitions are tweens
 
-`from` takes the place of Vue's `*-enter-from` and `*-leave-to` classes, and TweenService does
-the animating.
+`from` takes the place of Vue's `*-enter-from` and `*-leave-to` classes, and TweenService does the
+actual animating.
 
 ### Client only
 
 > [!NOTE]
-> There's no SSR and no hydration. Rivue runs on the client.
+> There's no SSR and no hydration. Rivue runs on the client, and that's it.
 
 ### Vue Router
 
-[RivueRouter](api/router.md) follows Vue Router 4 and ships as its own package, like Vue's.
+[RivueRouter](api/router.md) follows Vue Router 4 and ships as its own package, just like Vue's.
 `createRouter`, `RouterView`, `RouterLink`, `useRoute`, nested and named views, the guards,
-navigation failures and `scrollBehavior` keep their names and behaviour. Roblox has no URLs, so
-routes have names but no paths, there's no hash, `query` is a table, and guards yield where Vue's
-return Promises. Those are most of the [differences from Vue Router](api/router.md#differences-from-vue-router).
+navigation failures and `scrollBehavior` all keep their names and behaviour.
+
+Roblox has no URLs, though, so a few things had to change:
+
+* Routes have names but no paths, and there's no hash.
+* `query` is a table.
+* Guards yield, where Vue's return Promises.
+
+Those cover most of the [differences from Vue Router](api/router.md#differences-from-vue-router).
 
 ### Things Vue doesn't have
 
-Roblox needs some extras with no Vue counterpart: `VirtualList`, `useTween` and `useSpring`,
+Roblox needs a few extras that Vue has no answer for: `VirtualList`, `useTween` and `useSpring`,
 `useViewportSize`, `useInputType`, `useSafeArea`, `useSelection`, `useGamepadFocus`, `useAsync`,
-`attributeRef`, `useTag`, and the Instance pool. A few more cover what Vue leaves to libraries:
-`Dialog`, `ErrorBoundary`, `Row`/`Column`/`Spacer`, `Rivue.transitions`, `Rivue.bind` for
-property bindings, and `testing.render` in the style of Vue Testing Library.
+`attributeRef`, `useTag`, and the Instance pool.
+
+A few more cover things Vue leaves to other libraries: `Dialog`, `ErrorBoundary`,
+`Row`/`Column`/`Spacer`, `Rivue.transitions`, `Rivue.bind` for property bindings, and
+`testing.render` in the style of Vue Testing Library.

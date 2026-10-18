@@ -4,10 +4,12 @@
 
 **Learn it:** [Guide 2: State](../guide/02-state.md)
 
-`table.insert`, `table.remove`, `table.sort` and `table.find` work on a table's raw contents, so on
-a reactive array they change or read nothing. `Rivue.array` has the same operations for reactive
-arrays: they change the array and notify everything that read it, like Vue's array methods. They
-work on plain arrays too. Examples assume:
+Edit lists in a way the UI actually notices. `table.insert`, `table.remove`, `table.sort` and
+`table.find` work on a table's raw contents, so on a reactive array they change or read nothing.
+
+`Rivue.array` has the same operations for reactive arrays. They change the array and tell
+everything that read it, just like Vue's array methods, and they work on plain arrays too. Examples
+assume:
 
 ```lua
 local Rivue = require(game.ReplicatedStorage.RivueUI)
@@ -15,7 +17,7 @@ local array = Rivue.array
 ```
 
 > [!WARNING]
-> The helpers that change a list error on a read-only one, such as a `readonly()` view.
+> The helpers that change a list error on a read-only one, like a `readonly()` view.
 
 ---
 
@@ -98,7 +100,7 @@ print(array.remove(stack, 1)) -- 1
 
 ## array.removeValue()
 
-Takes out the first item equal to the one you pass, for when you have the item but not its index.
+Takes out the first item equal to the one you pass. Handy when you have the item but not its index.
 
 ```lua signature
 function array.removeValue<T>(list: { T }, value: T): boolean
@@ -122,7 +124,7 @@ array.removeValue(selected, "Sword")
 
 ## array.removeWhere()
 
-Takes out every item that passes a test, such as every finished todo. The UI updates once, not once
+Takes out every item that passes a test, like every finished todo. The UI updates once, not once
 per item.
 
 ```lua signature
@@ -179,7 +181,7 @@ local removed = array.splice(letters, 2, 2, "x") -- letters: a, x, d; removed: b
 
 ## array.move()
 
-Moves an item to a new position, for reordering things like hotbar slots.
+Moves an item to a new position. Great for reordering things like hotbar slots.
 
 ```lua signature
 function array.move<T>(list: { T }, from: number, to: number)
@@ -248,8 +250,8 @@ array.clear(notifications)
 
 ## array.indexOf()
 
-Where an item is in a list. Unlike `table.find`, it works on reactive lists, and a computed that
-uses it updates when items come and go.
+Finds where an item is in a list. Unlike `table.find`, it works on reactive lists, and a computed
+that uses it updates when items come and go.
 
 ```lua signature
 function array.indexOf<T>(list: { T }, value: T): number?
@@ -273,8 +275,8 @@ print(array.indexOf(party, "Grace")) -- 2
 
 ## array.find()
 
-The first item that passes a test, and its index. You get the reactive item, so changing its fields
-updates the UI.
+Finds the first item that passes a test, and its index. You get the reactive item back, so changing
+its fields updates the UI.
 
 ```lua signature
 function array.find<T>(list: { T }, predicate: (item: T, index: number) -> boolean): (T?, number?)
@@ -304,8 +306,8 @@ end
 
 ## array.filter() / array.map() / array.count()
 
-Build something new from a list without changing it: a filtered copy, a transformed copy, or a
-count. The reads are tracked, so they work inside computeds and render.
+Build something new from a list without touching it: a filtered copy, a transformed copy, or a
+count. The reads are tracked, so they work fine inside computeds and render.
 
 ```lua signature
 function array.filter<T>(list: { T }, predicate: (item: T, index: number) -> boolean): { T }

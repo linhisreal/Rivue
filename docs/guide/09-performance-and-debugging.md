@@ -2,12 +2,13 @@
 
 # 9. Performance, debugging and common mistakes
 
-Most screens never need performance work. This chapter covers the few things that do make a Rivue
-UI slow, how to find out why something rendered, and the mistakes almost everyone makes once.
+Find out why something is slow or broken, and fix it. The good news is that most screens never need
+any performance work at all. This chapter covers the few things that do make a Rivue UI slow, how to
+find out why something rendered, and the mistakes almost everyone makes once (we did too).
 
 ## Performance
 
-When a screen is slow, it's usually one of these:
+When a screen is slow, it's almost always one of these:
 
 | Situation | Do this |
 |---|---|
@@ -20,20 +21,24 @@ When a screen is slow, it's usually one of these:
 
 ## Debugging
 
-The [DevTools plugin](../DEVTOOLS.md) is the quickest way in. Turn it on before mounting, in
-Studio only:
+The [DevTools plugin](../DEVTOOLS.md) is the quickest way in. Turn it on before mounting, and only
+in Studio:
 
 ```lua
 app.config.devtools = game:GetService("RunService"):IsStudio()
 ```
 
-During a playtest it shows the component tree with each component's props and state (which you can
-edit), how often and why each one rendered, and the Remote traffic.
+During a playtest, it shows you:
 
-Without the plugin, start in the Explorer. Each component's root Instance is named after the
-component, so the tree there reads like your component tree.
+* The component tree, with each component's props and state (which you can edit live).
+* How often each component rendered, and why.
+* The Remote traffic.
 
-For more detail, `app:printTree()` prints the components with their props and what they rendered:
+No plugin? Start in the Explorer instead. Each component's root Instance is named after the
+component, so the tree there reads just like your component tree.
+
+For more detail, `app:printTree()` prints the components along with their props and what they
+rendered:
 
 ```
 <TodoList>
@@ -43,18 +48,23 @@ For more detail, `app:printTree()` prints the components with their props and wh
       Frame "TodoItem"
 ```
 
-If something re-renders and you can't see why, add
-`Rivue.onRenderTriggered(function(e) print(e.key) end)` to its setup. It prints the key that
+Something re-rendering and you can't see why? Add
+`Rivue.onRenderTriggered(function(e) print(e.key) end)` to its setup, and it prints the key that
 changed.
 
-Errors say where they came from, like
+Errors tell you where they came from, like
 `[Rivue] Error in render of <ItemRow> in <Inventory> in <App>`, and errors in watchers and effects
-are always reported. To send them to your own logging in live games, set
-`app.config.errorHandler`. In Studio you also get warnings for unknown properties, wrong prop
-types, duplicate keys, list items without keys and undeclared events. When `print` shows a reactive
-table as empty, `Rivue.inspect(value)` shows what's in it.
+are always reported. To send them to your own logging in live games, set `app.config.errorHandler`.
+
+In Studio, you also get warnings for unknown properties, wrong prop types, duplicate keys, list
+items without keys and undeclared events.
+
+> [!TIP]
+> When `print` shows a reactive table as empty, `Rivue.inspect(value)` shows what's actually in it.
 
 ## Common mistakes
+
+Everyone hits at least one of these. If your UI is acting up, check here first.
 
 | Symptom | Cause | Fix |
 |---|---|---|

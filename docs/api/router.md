@@ -4,14 +4,15 @@
 
 **Learn it:** [Guide 17: Screens and navigation](../guide/17-screens-and-navigation.md)
 
-Named screens with history, after [Vue Router 4](https://router.vuejs.org). Put `RivueRouter` next
-to `RivueUI`. Examples assume `local Router = require(game.ReplicatedStorage.RivueRouter)`.
+Named screens with history, back buttons and guards, modelled on
+[Vue Router 4](https://router.vuejs.org). Put `RivueRouter` next to `RivueUI` and you're set.
+Examples assume `local Router = require(game.ReplicatedStorage.RivueRouter)`.
 
 ---
 
 ## Router.createRouter()
 
-Creates the router. Install it with `app:use(router)` before mounting.
+Creates the router. Install it with `app:use(router)`, before mounting.
 
 ```lua signature
 function createRouter(options: RouterOptions): Router
@@ -29,7 +30,7 @@ function createRouter(options: RouterOptions): Router
 navigation finishes, `currentRoute` is `Router.START_LOCATION`.
 
 > [!WARNING]
-> Two routes with the same name, or an alias that's already a route name, error here.
+> Two routes with the same name, or an alias that's already a route name, error right here.
 
 ### Example
 
@@ -58,7 +59,7 @@ app:mount(Instance.new("Folder"))
 
 ## Route records
 
-A route is a component or a record.
+A route is either a component, or a record.
 
 ```lua signature
 type RouteRecord = {
@@ -86,7 +87,7 @@ type RouteRecord = {
 | `beforeEnter` | `Guard \| { Guard }` | | guards run when entering from a different route |
 
 > [!NOTE]
-> Names, child names and aliases share one namespace. More than 10 redirects in a row errors.
+> Names, child names and aliases all share one namespace. More than 10 redirects in a row errors.
 
 ### Example
 
@@ -127,7 +128,7 @@ local router = Router.createRouter({
 
 ## router.push() and router.replace()
 
-`push` adds a history entry; `replace` swaps the current one.
+`push` adds a history entry, and `replace` swaps out the current one.
 
 ```lua signature
 push: (to: string | RouteLocation, params: { [string]: any }?) -> NavigationFailure?
@@ -178,7 +179,7 @@ router.push({ name = "item", params = { id = 8 }, query = { tab = "stats" } })
 
 ## router.go(), back() and forward()
 
-Moves through history. Guards run as for `push`.
+Moves through history. Guards run just like they do for `push`.
 
 ```lua signature
 go: (delta: number) -> NavigationFailure?
@@ -220,7 +221,7 @@ router.back()
 
 ## Navigation guards
 
-Run before every navigation, including `back` and `forward`, and can cancel it or send the player
+Run before every navigation, `back` and `forward` included, and can cancel it or send the player
 somewhere else.
 
 ```lua signature
@@ -240,7 +241,8 @@ afterEach: (hook: (to: Route, from: Route, failure: NavigationFailure?) -> ()) -
 
 > [!NOTE]
 > Guards can yield, and a newer navigation cancels a waiting one with `cancelled`. A guard that
-> errors cancels the navigation and goes to [`onError`](#routerisready-and-routeronerror).
+> errors cancels the navigation, and the error goes to
+> [`onError`](#routerisready-and-routeronerror).
 
 ### Example
 
@@ -279,8 +281,8 @@ end)
 
 _setup() only_
 
-Guards inside a component, called in `setup()` of a screen or anything in it. They're removed on
-unmount.
+Guards inside a component, called in the `setup()` of a screen or anything inside it. They're
+removed on unmount.
 
 ```lua signature
 function onBeforeRouteLeave(guard: Guard)
@@ -292,7 +294,7 @@ function onBeforeRouteUpdate(guard: Guard)
 | `guard` | `Guard` | | `onBeforeRouteLeave`: when leaving this screen's route; `onBeforeRouteUpdate`: when the route changes but the screen stays (new params, or a child route) |
 
 > [!WARNING]
-> Outside a screen shown by a `RouterView` they warn and do nothing.
+> Outside a screen shown by a `RouterView`, they warn and do nothing.
 
 ### Example
 
@@ -316,7 +318,7 @@ local Settings = Rivue.defineComponent({
 
 ## Dynamic routes
 
-Add and remove routes while the game runs, such as an event screen.
+Add and remove routes while the game is running, like a limited-time event screen.
 
 ```lua signature
 addRoute: (parentOrRecord: string | RouteRecord, record: RouteRecord?) -> () -> ()
@@ -358,7 +360,7 @@ removeEvent()
 
 ## scrollBehavior
 
-Where ScrollingFrames scroll after a navigation. It runs after the new screen renders.
+Decides where ScrollingFrames scroll after a navigation. It runs once the new screen has rendered.
 
 ```lua signature
 type ScrollBehavior = (
@@ -401,7 +403,7 @@ local router = Router.createRouter({
 
 ## Router.RouterView
 
-Renders the current route's screen. Inside a screen, it renders the child route.
+Renders the current route's screen. Inside a screen, it renders the child route instead.
 
 ```lua signature
 h(Router.RouterView, props: RouterViewProps, slots?)
@@ -439,7 +441,7 @@ local Layout = Rivue.defineComponent({
 
 ## Router.RouterLink
 
-A TextButton that navigates, with style classes while its route is active.
+A TextButton that navigates when pressed, and gets style classes while its route is active.
 
 ```lua signature
 h(Router.RouterLink, props: RouterLinkProps)
@@ -476,7 +478,7 @@ local Tabs = Rivue.defineComponent({
 
 ## Router.useRouter() and Router.useRoute()
 
-The router, and a reactive view of the current route. Call them in `setup()`.
+Get the router, and a reactive view of the current route. Call them in `setup()`.
 
 ```lua signature
 function useRouter(): Router
@@ -493,8 +495,8 @@ type Route = {
 ```
 
 > [!WARNING]
-> `useRouter()` errors when no router is installed. The route from `useRoute()` is read-only;
-> writing to it errors, so navigate with `push()` or `replace()`.
+> `useRouter()` errors when no router is installed. The route from `useRoute()` is read-only, and
+> writing to it errors, so navigate with `push()` or `replace()` instead.
 
 ### Example
 
@@ -519,7 +521,7 @@ local ItemTitle = Rivue.defineComponent({
 
 ## Router.useLink()
 
-`RouterLink`'s logic, for your own link components.
+`RouterLink`'s logic on its own, for building your own link components.
 
 ```lua signature
 function useLink(props: { to: string | RouteLocation, replace: boolean? }): {
@@ -572,8 +574,8 @@ function lazy(loader: () -> ComponentDef): LazyComponent
 | `loader` | `() -> ComponentDef` | | runs once, after `beforeEnter` and before `beforeResolve` |
 
 > [!NOTE]
-> The wrapper is needed because a plain function is a function component. A loader that errors or
-> returns something else aborts the navigation and goes to `onError`.
+> The wrapper is needed because a plain function already means a function component. A loader that
+> errors, or returns something else, aborts the navigation and goes to `onError`.
 
 ### Example
 
@@ -603,8 +605,8 @@ local router = Router.createRouter({
 
 ## router.isReady() and router.onError()
 
-`isReady()` yields until the first navigation finishes. `onError()` gets errors from guards, lazy
-loaders and `scrollBehavior`.
+* `isReady()`: yields until the first navigation finishes.
+* `onError()`: gets errors from guards, lazy loaders and `scrollBehavior`.
 
 ```lua signature
 isReady: () -> ()
@@ -618,8 +620,8 @@ onError: (handler: (err: unknown, to: Route, from: Route) -> ()) -> () -> ()
 **Returns** `onError` returns a remover. Without handlers, errors are warned.
 
 > [!NOTE]
-> A guard waiting on the first navigation doesn't hold up `app:mount()`. The `RouterView` stays
-> empty until it passes.
+> A guard waiting on the first navigation doesn't hold up `app:mount()`. The `RouterView` just
+> stays empty until it passes.
 
 ### Example
 
@@ -650,7 +652,8 @@ router.isReady()
 
 ## Navigation failures
 
-What `push`, `replace`, `go`, `back` and `forward` return when they didn't move.
+What `push`, `replace`, `go`, `back` and `forward` return when they didn't move, so you can tell
+why.
 
 ```lua signature
 type NavigationFailure = { type: number, to: Route, from: Route }
@@ -682,6 +685,8 @@ end
 ---
 
 ## Differences from Vue Router
+
+Roblox isn't a browser, so a few things had to change:
 
 - Named routes only, with no paths or history modes. `initial` replaces the start URL, and `query`
   is a table.

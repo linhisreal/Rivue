@@ -2,10 +2,13 @@
 
 # 10. Organising a project
 
-One screen fits in one file. By the third you'll want some structure. This chapter covers the
-layout these docs use: where files go, the order of a component's parts, and when to split one up.
+Keep your project tidy as it grows. One screen fits in one file just fine, but by the third you'll
+want some structure. This chapter covers the layout these docs use: where files go, the order of a
+component's parts, and when to split one up.
 
 ## Folders by role
+
+Every file goes in a folder based on what it does:
 
 ```tree
 ReplicatedStorage/
@@ -25,17 +28,16 @@ StarterPlayerScripts/
   UI.client.luau           createApp(App):styles(styles):mountToPlayerGui(player)
 ```
 
-`views/` holds the screens (Shop, Inventory, Settings). A view owns its screen's state and
-arranges components, with little markup of its own. `components/` holds the reusable pieces: rows,
-cards, buttons, modals. They take props, emit events, and keep only their own UI state, like
-whether they're open or hovered.
+* `views/`: the screens (Shop, Inventory, Settings). A view owns its screen's state and arranges
+  components, with very little markup of its own.
+* `components/`: the reusable pieces, like rows, cards, buttons and modals. They take props, emit
+  events, and only keep their own UI state, like whether they're open or hovered.
+* `composables/`: logic that several components share, such as a timer or a data loader. These are
+  `use*` functions that return state and functions, never UI.
+* `styles.luau`: the app-wide style classes from [chapter 6](06-styling-and-layout.md).
 
-Logic that several components share, such as a timer or a data loader, goes in `composables/` as
-`use*` functions that return state and functions, never UI. `styles.luau` holds the app-wide style
-classes from [chapter 6](06-styling-and-layout.md).
-
-Keep one component per ModuleScript, named after it, so `ItemRow.luau` holds
-`name = "ItemRow"`. Inside `UI/`, require by path, relative to the file:
+Keep one component per ModuleScript, named after it, so `ItemRow.luau` holds `name = "ItemRow"`.
+Inside `UI/`, require by path, relative to the file:
 
 ```lua
 local ItemRow = require("./ItemRow") -- a sibling
@@ -43,21 +45,22 @@ local Modal = require("../components/Modal") -- from views/
 local Rivue = require(game.ReplicatedStorage.RivueUI) -- another service: by Instance
 ```
 
-The [demo app](../../dev/Demo) in this repo is laid out this way.
+Want to see it in action? The [demo app](../../dev/Demo) in this repo is laid out exactly this way.
 
 ## Anatomy of a component
 
-When every component lists its parts in the same order, you can open any file and know where to
-look:
+When every component lists its parts in the same order, you can open any file and instantly know
+where to look:
 
 ![anatomy of a component](../assets/diagrams/component-anatomy.webp)
 
-Most components skip some of these. A small one might only have `name`, `props` and `render`.
+Most components skip some of these. A small one might only have `name`, `props` and `render`, and
+that's perfectly fine.
 
 ## Split before it gets deep
 
 A render function that does everything gets long and deeply nested, and it re-renders as a whole
-whenever anything in it changes. A rough rule: once a render passes 40 lines or 4 levels of
+whenever anything in it changes. Our rough rule: once a render passes 40 lines or 4 levels of
 nesting, pull pieces out into components.
 
 ![splitting a big render into components](../assets/diagrams/split-components.webp)
@@ -74,9 +77,8 @@ end,
 
 ## Share logic with composables
 
-When two components need the same stateful logic, move it into `composables/` as a `use*`
-function and call it from both setups. [Chapter 12](12-writing-composables.md) covers how to write
-them.
+When two components need the same stateful logic, move it into `composables/` as a `use*` function
+and call it from both setups. [Chapter 12](12-writing-composables.md) covers how to write them.
 
 ---
 

@@ -2,13 +2,14 @@
 
 # 4. Components, props, events and slots
 
-One big render function gets hard to read fast. This chapter splits UI into components: how they
-talk to each other, how a parent hands UI to a child, and when each lifecycle hook runs.
+Split one big screen into small pieces that each do one thing. One huge render function gets hard
+to read fast, so this chapter covers how components talk to each other, how a parent hands UI to a
+child, and when each lifecycle hook runs.
 
 ## Props down, events up
 
-Data goes down as props and requests come back up as events. A child never changes its own
-props. It emits an event, and the parent decides what to do.
+The golden rule: data goes down as props, and requests come back up as events. A child never
+changes its own props. It emits an event instead, and the parent decides what to do about it.
 
 ```mermaid
 flowchart TB
@@ -64,20 +65,21 @@ local Inventory = Rivue.defineComponent({
 })
 ```
 
-`props` lists what a component accepts. Types can be Luau ones (`"number"`) or Roblox ones
-(`"UDim2"`), and in Studio Rivue warns when a required prop is missing or the type is wrong.
-`emits` lists the events: `ctx.emit("select", id)` calls the parent's `onSelect(id)`.
+* `props`: lists what a component accepts. Types can be Luau ones (`"number"`) or Roblox ones
+  (`"UDim2"`), and in Studio, Rivue warns you when a required prop is missing or the type is wrong.
+* `emits`: lists the events. `ctx.emit("select", id)` calls the parent's `onSelect(id)`.
 
-Anything you pass that isn't declared, like `Position`, `LayoutOrder` or `class`, goes to the
-component's root element. So `h("ItemRow", { item = item, LayoutOrder = 3 })` puts the row in
-third place without `ItemRow` doing anything.
+Anything you pass that isn't declared, like `Position`, `LayoutOrder` or `class`, falls through to
+the component's root element. So `h("ItemRow", { item = item, LayoutOrder = 3 })` puts the row in
+third place without `ItemRow` lifting a finger.
 
-For autocomplete, annotate setup's parameter (`setup = function(props: Props, ctx)`). Typos in prop
-names then become type errors.
+Want autocomplete? Annotate setup's parameter (`setup = function(props: Props, ctx)`), and typos in
+prop names turn into type errors.
 
 ## Small pieces without state
 
-A badge or an icon with no state of its own can be a plain function from props to UI:
+A badge or an icon with no state of its own doesn't need the whole setup. It can be a plain
+function from props to UI:
 
 ```lua
 local function Pill(props)
@@ -91,13 +93,15 @@ end
 h(Pill, { text = "Online" })
 ```
 
-A function component re-runs whenever its parent re-renders and can't use hooks. Once it needs
-state, make it a `defineComponent`.
+A function component re-runs every time its parent re-renders, and it can't use hooks. The moment
+it needs state, make it a `defineComponent`.
 
 ## Slots: passing UI into a component
 
-Panels, cards and modals wrap UI that comes from their parent. Plain array children become the
-default slot, and named functions become named slots:
+Panels, cards and modals all wrap UI that comes from their parent. Slots are how that works:
+
+* Plain array children become the default slot.
+* Named functions become named slots.
 
 ```lua
 local Card = Rivue.defineComponent({
@@ -121,25 +125,31 @@ h(Card, nil, {
 })
 ```
 
-The child can also pass data to a slot, `ctx.renderSlot("row", { item = item })`, and the slot
-function receives it as its argument. Vue calls this a scoped slot.
+The child can pass data back to a slot too, with `ctx.renderSlot("row", { item = item })`, and the
+slot function gets it as its argument. Vue calls this a scoped slot.
 
 ## Lifecycle
 
+Every component goes through the same life: it's set up, it mounts, it updates whenever its state
+changes, and eventually it unmounts.
+
 ```mermaid
 flowchart TD
-    A["setup()"] --> B["onBeforeMount"] --> C["first render"] --> D["onMounted<br/>Instances are parented"]
-    D --> E{"state it read changes?"}
+    A["setup()"]:::start --> B["onBeforeMount"] --> C["first render"] --> D["onMounted<br/>Instances are parented"]
+    D --> E{"read state<br/>changed?"}
     E -- yes --> F["onBeforeUpdate → render again → onUpdated"] --> E
     D --> I["removed from the tree"] --> J["onBeforeUnmount"] --> K["onUnmounted<br/>watchers stop, connections close"]
 ```
 
-Register hooks at the top of `setup`; calling one later errors. Anything that needs the real
-Instances, like `AbsoluteSize`, focus or a tween, belongs in `onMounted`.
+> [!NOTE]
+> Register hooks at the top of `setup`. Calling one any later than that errors.
 
-Cleanup is mostly automatic. Watchers, `onHeartbeat` connections and `queueJob` jobs from setup stop
-on their own, but a `:Connect()` you wrote yourself needs an `onUnmounted`
-([chapter 7](07-effects-and-animation.md) has more).
+Anything that needs the real Instances, like `AbsoluteSize`, focus or a tween, belongs in
+`onMounted`.
+
+Cleanup is mostly automatic. Watchers, `onHeartbeat` connections and `queueJob` jobs from setup all
+stop on their own. A `:Connect()` you wrote yourself is the exception, and it needs an
+`onUnmounted` ([chapter 7](07-effects-and-animation.md) has more on that).
 
 ---
 

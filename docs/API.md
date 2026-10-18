@@ -2,10 +2,14 @@
 
 # API reference
 
-Everything on the module returned by `require(game.ReplicatedStorage.RivueUI)`, plus RivueRemote
-and RivueRouter. Each entry has its signature, a row per parameter, what it returns, notes where
-it does something unexpected, and examples. To learn Rivue step by step, start with the
-[Guide](GUIDE.md); coming from Vue, see [Rivue for Vue developers](VUE.md).
+A massive list of everything on the module returned by `require(game.ReplicatedStorage.RivueUI)`,
+plus RivueRemote and RivueRouter.
+
+Each entry has its signature, a row per parameter, what it returns, a note wherever it does
+something you might not expect, and an example or two.
+
+New to Rivue? The [Guide](GUIDE.md) teaches it step by step, and it's a much gentler start than
+this page. Coming from Vue? Read [Rivue for Vue developers](VUE.md) first.
 
 ## Reactivity
 

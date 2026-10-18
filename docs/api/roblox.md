@@ -4,9 +4,9 @@
 
 **Learn it:** [Guide 6: Styling and layout](../guide/06-styling-and-layout.md) · [Guide 7: Effects and animation](../guide/07-effects-and-animation.md)
 
-Composables for engine state: devices, input, language, scrolling, attributes, tags, frames and
-animation. Call them in `setup()`, or inside an `effectScope`, so they clean up on their own.
-Examples assume:
+Ready-made composables for engine state: devices, input, language, scrolling, attributes, tags,
+frames and animation. Call them in `setup()`, or inside an `effectScope`, and they clean up after
+themselves. Examples assume:
 
 ```lua
 local Rivue = require(game.ReplicatedStorage.RivueUI)
@@ -18,8 +18,8 @@ local Players = game:GetService("Players")
 
 ## useDevice()
 
-The kind of device the game runs on. Style classes use it for their device variants, and you can
-read it to change layout.
+Tells you what kind of device the game is running on. Style classes use it for their device
+variants, and you can read it yourself to change the layout.
 
 ```lua signature
 function useDevice(): Ref<"phone" | "tablet" | "desktop" | "console">
@@ -49,7 +49,7 @@ local Navigation = Rivue.defineComponent({
 
 - `"console"` when `GuiService:IsTenFootInterface()` is true.
 - On a touch screen without a keyboard, `"phone"` when the short side is under 500 pixels and
-  `"tablet"` otherwise. Using the short side keeps a phone held sideways a phone.
+  `"tablet"` otherwise. Using the short side means a phone held sideways is still a phone.
 - Everything else is `"desktop"`.
 
 ---
@@ -87,8 +87,8 @@ local Sidebar = Rivue.defineComponent({
 
 ## useKeybind()
 
-Runs a function when a key or gamepad button is pressed, while the component is mounted. It unbinds
-itself on unmount.
+Runs a function when a key or gamepad button is pressed, for as long as the component is mounted.
+It unbinds itself on unmount, so there's nothing to clean up.
 
 ```lua signature
 function useKeybind(
@@ -107,8 +107,8 @@ function useKeybind(
 | `options.passThrough` | `boolean` | `false` | let the game act on the key too |
 
 > [!NOTE]
-> It uses ContextActionService, so while it's bound the key is taken from the game: the character
-> doesn't also act on it, unless `passThrough` is set.
+> It uses ContextActionService, so while it's bound, the key is taken from the game. The character
+> won't also act on it, unless `passThrough` is set.
 
 ### Example
 
@@ -132,7 +132,7 @@ local Menu = Rivue.defineComponent({
 
 ## useLocale()
 
-The player's language as a locale id, such as `"en-us"`. It updates when they change it in the
+The player's language as a locale id, like `"en-us"`. It updates whenever they change it in the
 Roblox menu.
 
 ```lua signature
@@ -150,8 +150,8 @@ print(locale.value) -- "en-us"
 
 ## useTranslator()
 
-Translates keys from your game's localization table. Text that uses it updates when the
-translations load and when the player switches language.
+Translates keys from your game's localization table. Any text that uses it updates once the
+translations load, and again whenever the player switches language.
 
 ```lua signature
 function useTranslator(): (key: string, args: { [string]: any }?) -> string
@@ -161,8 +161,8 @@ function useTranslator(): (key: string, args: { [string]: any }?) -> string
 `Translator:FormatByKey`.
 
 > [!NOTE]
-> Until the translator loads, and for keys the table doesn't have, `t` returns the key itself. If
-> the translator can't load, it warns and keeps returning keys.
+> Until the translator loads, and for any key the table doesn't have, `t` returns the key itself.
+> If the translator can't load at all, it warns and keeps returning keys.
 
 ### Example
 
@@ -190,7 +190,7 @@ local BuyButton = Rivue.defineComponent({
 
 ## useScroll()
 
-Scroll position and controls for a ScrollingFrame, with a callback for loading more when the player
+Scroll position and controls for a ScrollingFrame, plus a callback for loading more once the player
 reaches the end.
 
 ```lua signature
@@ -213,7 +213,7 @@ function useScroll(frame: Ref<ScrollingFrame?>, options: { onReachEnd: (() -> ()
 
 > [!NOTE]
 > A list shorter than the frame is already at its end, so `onReachEnd` also runs once on mount.
-> That fills the first screen.
+> That's what fills the first screen.
 
 ### Example
 
@@ -253,8 +253,8 @@ local Feed = Rivue.defineComponent({
 
 ## useInputType()
 
-What the player is using right now. It changes as soon as they pick up a controller, so you can
-swap button prompts.
+What the player is using right now. It changes the moment they pick up a controller, so you can
+swap button prompts on the fly.
 
 ```lua signature
 function useInputType(): Ref<"keyboard" | "gamepad" | "touch">
@@ -353,7 +353,7 @@ _client_
 
 Selects a button for gamepad navigation when a menu opens, and gives the selection back when it
 closes. Without it, a gamepad player opening a menu has to press the select button before anything
-responds.
+responds, which gets annoying fast.
 
 ```lua signature
 function useGamepadFocus(target: Ref<GuiObject?>, options: { always: boolean?, restore: boolean? }?)
@@ -394,8 +394,8 @@ local PauseMenu = Rivue.defineComponent({
 
 ## useTween()
 
-A value that animates toward its target every time the target changes, with the TweenInfo's time
-and easing. For smooth health bars, progress bars and counters.
+A value that animates toward its target every time the target changes, using the TweenInfo's time
+and easing. Great for smooth health bars, progress bars and counters.
 
 ```lua signature
 function useTween<T>(source: Ref<T> | () -> T, tweenInfo: TweenInfo): Ref<T>
@@ -432,7 +432,7 @@ local CoinCounter = Rivue.defineComponent({
 
 ## useSpring()
 
-A value that follows its target like a spring, with a natural ease and optional bounce. Unlike a
+A value that follows its target like a spring, with a natural ease and an optional bounce. Unlike a
 tween, it keeps its velocity when the target changes mid-motion, so it never jumps.
 
 ```lua signature
@@ -448,7 +448,7 @@ function useSpring<T>(source: Ref<T> | () -> T, options: { speed: number?, dampi
 **Returns** a ref with the animated value.
 
 > [!WARNING]
-> Any other type errors. A bouncy Color3 is clamped to 0..1 on the way.
+> Any other type errors. A bouncy Color3 is clamped to 0..1 along the way.
 
 ### Example
 
@@ -479,8 +479,8 @@ local Drawer = Rivue.defineComponent({
 
 ## attributeRef()
 
-A ref linked both ways to an Instance attribute. For state the server writes, like
-`player:SetAttribute("Coins", 250)`; attributes replicate, so the UI updates.
+A ref linked both ways to an Instance attribute. Use it for state the server writes, like
+`player:SetAttribute("Coins", 250)`. Attributes replicate, so the UI just updates.
 
 ```lua signature
 function attributeRef<T>(instance: Instance, name: string, default: T?, options: { throttle: number? }?): Ref<T?> & { _cleanup: () -> () }
@@ -516,7 +516,7 @@ local CoinsLabel = Rivue.defineComponent({
 ## useTag()
 
 Runs code for every Instance with a CollectionService tag, existing and new, and cleans up when the
-tag goes. For world UI like nameplates or shop prompts.
+tag goes away. Perfect for world UI like nameplates or shop prompts.
 
 ```lua signature
 function useTag(tag: string, onAdded: (instance: Instance) -> (() -> ())?)
@@ -554,7 +554,7 @@ local ShopCounter = Rivue.defineComponent({
 
 _setup() only_
 
-Runs code every frame while the component is mounted, and disconnects on unmount.
+Runs code every frame while the component is mounted, and disconnects on its own on unmount.
 
 ```lua signature
 function onRenderStepped(callback: (deltaTime: number) -> ())
@@ -592,8 +592,8 @@ local FpsCounter = Rivue.defineComponent({
 
 ### Details
 
-- On the client `onRenderStepped` runs before each frame renders; on the server, where that
-  doesn't exist, it uses Heartbeat.
+- On the client, `onRenderStepped` runs before each frame renders. On the server, where that
+  doesn't exist, it uses Heartbeat instead.
 
 ---
 
@@ -639,8 +639,8 @@ local App = Rivue.defineComponent({
 
 ## useStyles()
 
-Builds styles from the current theme, and builds them again when the theme changes. For light and
-dark, or team-coloured UI.
+Builds styles from the current theme, and builds them again whenever the theme changes. Use it for
+light and dark modes, or team-coloured UI.
 
 ```lua signature
 function useStyles<Theme, Styles>(factory: (theme: Theme) -> Styles): ComputedRef<Styles>

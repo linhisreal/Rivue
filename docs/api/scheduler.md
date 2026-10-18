@@ -4,7 +4,7 @@
 
 **Learn it:** [Guide 7: Effects and animation](../guide/07-effects-and-animation.md)
 
-When updates happen, and how to run code after them. Examples assume
+When updates actually happen, and how to run your own code after them. Examples assume
 `local Rivue = require(game.ReplicatedStorage.RivueUI)`.
 
 ---
@@ -25,7 +25,7 @@ function nextTick(callback: (() -> ())?)
 | `callback` | `(() -> ())?` | | runs after the updates; without it, the current thread yields until then |
 
 > [!WARNING]
-> Without a callback it yields. Don't call it that way from a render function, a computed or
+> Without a callback, it yields. Don't call it that way from a render function, a computed, or
 > anywhere else that can't yield.
 
 ### Example
@@ -69,8 +69,8 @@ function queueJob(job: () -> (), options: { mode: ("micro" | "render" | "heartbe
 **Returns** a `JobHandle`, `{ cancel: () -> () }`.
 
 > [!NOTE]
-> Jobs queued in `setup()` are cancelled when the component unmounts.
-> `Rivue.scheduler.queueJob` is the same function without that.
+> Jobs queued in `setup()` are cancelled when the component unmounts. If you don't want that,
+> `Rivue.scheduler.queueJob` is the same function without it.
 
 > [!WARNING]
 > A job that keeps queuing itself makes the scheduler error after too many passes in one frame.
@@ -100,7 +100,7 @@ markDirty("sensitivity")
 
 ## Update timing
 
-The order work runs in after you change state:
+Here's the order work runs in after you change state:
 
 1. `"sync"` watchers, right away, inside the write.
 2. `"pre"` watchers and effects (the default), deferred in the same frame.
@@ -112,7 +112,8 @@ The order work runs in after you change state:
 
 > [!WARNING]
 > Updates that keep queuing more updates stop after a limit, with a warning about a possible
-> infinite update loop. It usually means a render or watcher writes state it also reads.
+> infinite update loop. Nine times out of ten, it means a render or watcher writes state it also
+> reads.
 
 ### Example
 

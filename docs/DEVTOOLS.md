@@ -2,15 +2,15 @@
 
 # Rivue DevTools
 
-A Studio plugin for inspecting Rivue UI during a playtest: what rendered, why, how long it took,
-and live state editing.
+A Studio plugin for poking at Rivue UI during a playtest. It shows what rendered, why it rendered
+and how long it took, and it lets you edit state live while the game runs.
 
 ![The DevTools window: the component tree with sparklines and details, and the Activity, Perf and Network tabs](assets/diagrams/devtools-window.webp)
 
 ## Install
 
 1. Download `RivueDevTools.rbxm` from the latest release into your Plugins folder, or build it
-   with `rojo build packages/rivue-devtools -o RivueDevTools.rbxm`.
+   yourself with `rojo build packages/rivue-devtools -o RivueDevTools.rbxm`.
 2. Turn it on in your game before mounting:
 
    ```lua
@@ -19,10 +19,12 @@ and live state editing.
 
 3. Press Play and open Rivue → DevTools.
 
+And you're done!
+
 > [!WARNING]
-> Every render writes attributes, and each attribute write costs an engine call. Keep the
-> `IsStudio()` check so DevTools stays off outside Studio. RivueRemote only measures payloads while
-> the DevTools window is open.
+> Every render writes attributes, and every attribute write is an engine call, so it isn't free.
+> Keep the `IsStudio()` check so DevTools stays off in live servers. RivueRemote only measures
+> payloads while the DevTools window is actually open.
 
 ## Shortcuts
 
@@ -34,16 +36,21 @@ and live state editing.
 | Enter | Open the selected component's source |
 | Esc | Close search, stop picking, or clear the selection |
 
-The status bar has Highlight (outlines re-renders on screen), Pause, and settings for the slow
-threshold, activity length and row density.
+The status bar has a few more toggles:
+
+* Highlight: outlines every re-render on screen.
+* Pause: freezes what DevTools shows.
+* Settings: the slow threshold, how long activity is kept, and row density.
 
 ## How it works
 
-Plugins can't require game modules, so after every render Rivue writes each component's name,
-props, state, render count, time and cause to attributes on its root Instance, tagged
-`RivueComponent`. Each app also gets a `RivueDevTools` Configuration holding the timeline and the
-current route. Edits come back through a `RivueEdit` attribute, including nested paths like
-`inventory.flags.vip=true`.
+Plugins can't require game modules, so we had to get a little creative. After every render, Rivue
+writes each component's name, props, state, render count, time and cause to attributes on its root
+Instance, and tags it `RivueComponent`.
+
+Each app also gets a `RivueDevTools` Configuration that holds the timeline and the current route.
+Edits travel the other way through a `RivueEdit` attribute, nested paths included (for example
+`inventory.flags.vip=true`).
 
 ```mermaid
 flowchart LR
@@ -53,6 +60,8 @@ flowchart LR
 ```
 
 > [!NOTE]
-> Tables show up to eight fields, two levels deep. Other non-primitive values show as their type.
+> Tables show up to eight fields, two levels deep. Anything else that isn't a plain value just
+> shows its type.
 
-The plugin UI is itself built with Rivue, and `tests/offline/DevTools.test.luau` covers it.
+Fun fact: the plugin's own UI is built with Rivue, and `tests/offline/DevTools.test.luau` keeps it
+honest.

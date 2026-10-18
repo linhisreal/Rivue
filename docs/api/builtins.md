@@ -4,7 +4,8 @@
 
 **Learn it:** [Guide 7: Effects and animation](../guide/07-effects-and-animation.md) · [Guide 13: Component patterns](../guide/13-advanced-components.md)
 
-Components that ship with Rivue. Use them like any component: `h(Rivue.Transition, props, children)`.
+Components that come with Rivue out of the box. Use them like any other component:
+`h(Rivue.Transition, props, children)`.
 Examples assume:
 
 ```lua
@@ -16,7 +17,7 @@ local h = Rivue.h
 
 ## Transition
 
-Animates one element in when it appears and out before it's removed, using TweenService. Wrap the
+Animates one element in when it appears, and out before it's removed, using TweenService. Wrap the
 element you toggle, and describe its hidden state with `from`.
 
 ```lua signature
@@ -73,7 +74,7 @@ local SettingsPanel = Rivue.defineComponent({
 })
 ```
 
-Switching tabs, the old one fading out before the new one fades in:
+Switching tabs, with the old one fading out before the new one fades in:
 
 ```lua
 local tab = Rivue.ref("Shop")
@@ -84,7 +85,7 @@ h(Rivue.Transition, { mode = "out-in", tweenInfo = TweenInfo.new(0.15), from = {
 })
 ```
 
-The same animation on one element with the `transition` prop, where `enter` and `leave` turn each
+The same animation on one element with the `transition` prop, where `enter` and `leave` switch each
 phase on:
 
 ```lua
@@ -103,15 +104,15 @@ h("Frame", {
 - Keep the `Transition` mounted and toggle its child with `hIf`, an `if` expression or a changing
   `key`.
 - Entering starts at `from` and tweens to the element's own props. Leaving tweens to `from`, keeps
-  the element on screen until the tween ends, then destroys it. Leaving never blocks rendering.
+  the element on screen until the tween ends, then destroys it. Leaving never holds up rendering.
 - A component child animates its root element.
 
 ---
 
 ## TransitionGroup
 
-[Transition](#transition) for lists: each keyed item animates in when added and out when removed.
-For notifications, chat messages and inventories.
+[Transition](#transition), but for lists. Each keyed item animates in when it's added and out when
+it's removed. Great for notifications, chat messages and inventories.
 
 ```lua signature
 h(Rivue.TransitionGroup, props: TransitionGroupProps, children)
@@ -147,7 +148,7 @@ h(Rivue.TransitionGroup, {
 })
 ```
 
-A leaderboard that slides rows into their new places when it re-sorts:
+A leaderboard that slides rows into their new places whenever it re-sorts:
 
 ```lua
 local sortedPlayers = Rivue.ref({} :: { Player })
@@ -170,8 +171,8 @@ h(Rivue.TransitionGroup, { tag = "Frame", tagProps = { layout = { gap = 4 } }, m
 
 ## KeepAlive
 
-Keeps a switched-out component alive instead of destroying it, so tabs and menus come back as the
-player left them: scroll position, typed text and state.
+Keeps a switched-out component alive instead of destroying it, so tabs and menus come back exactly
+as the player left them: scroll position, typed text and state.
 
 ```lua signature
 h(Rivue.KeepAlive, props: KeepAliveProps, { child })
@@ -214,8 +215,9 @@ local Menu = Rivue.defineComponent({
 
 ## Teleport
 
-Renders its children somewhere else, usually a ScreenGui with a higher DisplayOrder. For modals,
-tooltips and dropdowns that must draw above everything, or escape a parent's `ClipsDescendants`.
+Renders its children somewhere else, usually a ScreenGui with a higher DisplayOrder. Use it for
+modals, tooltips and dropdowns that have to draw above everything, or escape a parent's
+`ClipsDescendants`.
 
 ```lua signature
 h(Rivue.Teleport, props: TeleportProps, children)
@@ -265,7 +267,8 @@ local Shop = Rivue.defineComponent({
 
 ## Suspense
 
-Shows a fallback, like a spinner, while async components inside it load, then swaps in the content.
+Shows a fallback, like a spinner, while async components inside it load, then swaps in the real
+content.
 
 ```lua signature
 h(Rivue.Suspense, props: SuspenseProps, children)
@@ -281,7 +284,7 @@ h(Rivue.Suspense, props: SuspenseProps, children)
 
 > [!NOTE]
 > Unlike Vue's, `timeout` is how long to wait before showing an error, not a delay before the
-> fallback. The fallback shows straight away, so `onPending` and `onFallback` come together.
+> fallback. The fallback shows straight away, so `onPending` and `onFallback` arrive together.
 
 ### Example
 
@@ -326,7 +329,7 @@ h(Rivue.Suspense, {
 ## VirtualList
 
 A scrolling list or grid that only creates the rows on screen, so 5,000 items cost about as much as
-20.
+20. Yes, really.
 
 ```lua signature
 h(Rivue.VirtualList, props: VirtualListProps<T>)
@@ -345,7 +348,7 @@ h(Rivue.VirtualList, props: VirtualListProps<T>)
 | others | | | go to the ScrollingFrame: `Size`, `Position`, ... |
 
 > [!WARNING]
-> `itemSize` as a function needs `columns = 1`; with a grid it errors.
+> `itemSize` as a function needs `columns = 1`. With a grid, it errors.
 
 ### Example
 
@@ -418,7 +421,8 @@ h(Rivue.VirtualList, {
 
 ## ViewportModel
 
-Shows a 3D model in the UI, framed by a camera that fits it. For shop and inventory previews.
+Shows a 3D model in the UI, framed by a camera that fits it. Perfect for shop and inventory
+previews.
 
 ```lua signature
 h(Rivue.ViewportModel, props: ViewportModelProps)
@@ -434,7 +438,7 @@ h(Rivue.ViewportModel, props: ViewportModelProps)
 | others | | | go to the ViewportFrame: `Size`, `Position`, ... |
 
 > [!WARNING]
-> The model must be `Archivable`, and a Model or BasePart. Otherwise it warns and shows nothing.
+> The model must be `Archivable`, and a Model or BasePart. Otherwise, it warns and shows nothing.
 
 ### Example
 
@@ -462,7 +466,7 @@ local ItemPreview = Rivue.defineComponent({
 ## transitions
 
 Ready-made props for [Transition](#transition), so a fade or slide doesn't need its TweenInfo and
-start values written out.
+start values written out every time.
 
 ![what fade, slide and pop do when an element enters](../assets/diagrams/transition-presets.webp)
 
@@ -520,7 +524,7 @@ local Toast = Rivue.defineComponent({
 ## ErrorBoundary
 
 Shows a fallback instead of its children when something inside them throws, so one broken widget
-doesn't take the rest of the screen with it.
+doesn't take the rest of the screen down with it.
 
 ```lua signature
 h(Rivue.ErrorBoundary, props: ErrorBoundaryProps, children)
@@ -532,8 +536,8 @@ h(Rivue.ErrorBoundary, props: ErrorBoundaryProps, children)
 | `onError` | `(message: string, info: string) -> ()` | | runs first, for logging; an error in it is warned |
 
 > [!NOTE]
-> The error stops at the boundary, so it doesn't reach `app.config.errorHandler`. Log it in
-> `onError`.
+> The error stops at the boundary, so it never reaches `app.config.errorHandler`. If you want it
+> logged, log it in `onError`.
 
 ### Example
 
@@ -571,7 +575,7 @@ local ShopPanel = Rivue.defineComponent({
 
 ## Dialog
 
-A modal: a dark backdrop over the screen with your content in the middle.
+A modal: a dark backdrop over the screen, with your content in the middle.
 
 ![the parts of a Dialog](../assets/diagrams/dialog-anatomy.webp)
 
@@ -591,7 +595,7 @@ h(Rivue.Dialog, props: DialogProps, children)
 | `transition` | `TransitionProps?` | | animates the panel, such as `Rivue.transitions.pop()` |
 
 > [!NOTE]
-> It never closes itself. `onClose` tells you the player wants out; you set `open` to false.
+> It never closes itself. `onClose` tells you the player wants out, and you set `open` to false.
 
 ### Example
 
@@ -635,8 +639,11 @@ local LeaveButton = Rivue.defineComponent({
 
 ## Row, Column and Spacer
 
-Layout without a `layout` table. A Row lays its children left to right, a Column top to bottom, and
-a Spacer takes whatever room is left.
+Layout without writing a `layout` table:
+
+* Row: lays its children out left to right.
+* Column: lays its children out top to bottom.
+* Spacer: takes whatever room is left.
 
 ![a Row with a Spacer pushing the last button to the far end](../assets/diagrams/row-spacer.webp)
 

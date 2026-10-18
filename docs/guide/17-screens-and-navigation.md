@@ -2,21 +2,24 @@
 
 # 17. Screens and navigation
 
-Once a game has more than two or three screens (a lobby, a shop, an item page, settings), it needs
-a back button that works, screens that pass each other data, and a way to stop the player leaving
-a form half filled in. RivueRouter handles all three.
+Move between screens with a back button that actually works. Once a game has more than two or three
+screens (a lobby, a shop, an item page, settings), you'll want a working back button, screens that
+pass each other data, and a way to stop the player leaving a form half filled in. RivueRouter
+handles all three.
 
-[Chapter 13](13-advanced-components.md#switching-screens) switched screens with a lookup table,
-which still works well for tabs. Use the router once screens open other screens.
+[Chapter 13](13-advanced-components.md#switching-screens) switched screens with a lookup table, and
+that still works fine for tabs. Reach for the router once screens start opening other screens.
 
 ## Setting it up
 
-RivueRouter is its own package, like Vue Router. Install it next to RivueUI (see
-[Installation](../INSTALLATION.md)) and it finds RivueUI by itself.
+RivueRouter is its own package, just like Vue Router. Install it next to RivueUI (see
+[Installation](../INSTALLATION.md)), and it finds RivueUI all by itself.
 
 ![how the router, RouterView and the screens fit together](../assets/diagrams/router-setup.webp)
 
-Give each screen a name, pick the first one, and put a `RouterView` where screens should appear:
+1. Give each screen a name.
+2. Pick the first one.
+3. Put a `RouterView` where screens should appear.
 
 ```lua
 local Rivue = require(game.ReplicatedStorage.RivueUI)
@@ -47,11 +50,14 @@ app:use(router)
 app:mountToPlayerGui(game.Players.LocalPlayer)
 ```
 
-`app:use(router)` has to come before mounting. Any component inside the app can then get the
-router with `Router.useRouter()`.
+And you're done!
 
-A screen most players never open doesn't need to load at startup. Wrap it in `Router.lazy`, and
-its module is required on the first visit:
+> [!NOTE]
+> `app:use(router)` has to come before mounting. After that, any component inside the app can get
+> the router with `Router.useRouter()`.
+
+A screen most players never open doesn't need to load at startup. Wrap it in `Router.lazy`, and its
+module is only required on the first visit:
 
 ```lua
 settings = Router.lazy(function()
@@ -61,7 +67,7 @@ end),
 
 ## Moving between screens
 
-`push`, `back`, `forward` and `replace` move between screens, and the history works like a
+`push`, `back`, `forward` and `replace` move between screens, and the history works just like a
 browser's:
 
 ![push, back, forward and replace on the history](../assets/diagrams/router-history.webp)
@@ -78,13 +84,13 @@ router.go(-2) -- two screens back
 
 A few things to know:
 
-- Pushing after going back drops the screens you could have gone forward to (step 4 in the
+* Pushing after going back drops the screens you could have gone forward to (step 4 in the
   picture).
-- `replace` suits screens you never want to come back to, like a loading or login screen. After
-  `replace`, `back` skips it.
-- Pushing the screen that's already open, with the same params, does nothing. A double-tapped
-  button doesn't leave two copies in the history for the player to back through.
-- They all return `nil` when they moved. When they didn't, they return a
+* `replace` suits screens you never want to come back to, like a loading or login screen. After
+  `replace`, `back` skips right over it.
+* Pushing the screen that's already open, with the same params, does nothing. A double-tapped
+  button won't leave two copies in the history for the player to back through.
+* They all return `nil` when they moved. When they didn't, they return a
   [navigation failure](../api/router.md#navigation-failures) that says why.
 
 ## Passing data to a screen
@@ -112,14 +118,16 @@ local Item = Rivue.defineComponent({
 router.push("item", { id = "sword" })
 ```
 
-Pass ids and let the screen look the rest up in a store. A whole item table passed as a param is a
-copy: going back to that screen later shows the item as it was when you pushed it.
+> [!TIP]
+> Pass ids, and let the screen look the rest up in a store. A whole item table passed as a param is
+> a copy, so going back to that screen later shows the item as it was when you pushed it.
 
-A component deeper inside the screen can read the params with `Router.useRoute()` instead of
-having them passed down: `route.params.id`.
+A component deeper inside the screen can read the params with `Router.useRoute()` instead of having
+them passed all the way down: `route.params.id`.
 
-For something that isn't part of what the screen is, like which tab is open, use a query, as in
-Vue Router. It doesn't change which screen matches, and links stay active whatever the query is:
+For something that isn't part of what the screen *is*, like which tab is open, use a query, the
+same as in Vue Router. It doesn't change which screen matches, and links stay active whatever the
+query is:
 
 ```lua
 router.push({ name = "item", params = { id = "sword" }, query = { tab = "stats" } })
@@ -129,7 +137,7 @@ router.push({ name = "item", params = { id = "sword" }, query = { tab = "stats" 
 ## A back button
 
 `canGoBack` is a ref, so a back button can hide itself on the first screen. Bind Escape and the
-gamepad's B button to it too, but only while there's somewhere to go back to:
+gamepad's B button to it too, but only while there's actually somewhere to go back to:
 
 ```lua
 local BackButton = Rivue.defineComponent({
@@ -148,10 +156,10 @@ local BackButton = Rivue.defineComponent({
 })
 ```
 
-Put it in `App`, next to the `RouterView`, rather than in each screen, so there's one binding for
-the whole game.
+Put it in `App`, next to the `RouterView`, rather than in each screen, so there's only one binding
+for the whole game.
 
-If you only need the keys, without a button, let the router bind them:
+Only need the keys, without a button? Let the router bind them for you:
 
 ```lua
 local router = Router.createRouter({
@@ -161,12 +169,12 @@ local router = Router.createRouter({
 })
 ```
 
-The keys go back while there's history, and reach the rest of the game when there isn't.
+The keys go back while there's history, and pass through to the rest of the game when there isn't.
 
 ## Screens inside screens
 
-A shop with tabs for weapons and pets is one screen with smaller screens inside it. Make the tabs
-child routes, and give the shop its own `RouterView` for them:
+A shop with tabs for weapons and pets is really one screen with smaller screens inside it. Make the
+tabs child routes, and give the shop its own `RouterView` for them:
 
 ![a shop route with child routes for its tabs](../assets/diagrams/router-nested.webp)
 
@@ -200,8 +208,8 @@ local router = Router.createRouter({
 })
 ```
 
-`RouterLink` is a TextButton that opens its route when pressed. While its route is open it gets
-the `router-link-active` style class, so the open tab can look different:
+`RouterLink` is a TextButton that opens its route when pressed. While its route is open, it gets the
+`router-link-active` style class, so the open tab can look different:
 
 ```lua
 app:styles({
@@ -210,21 +218,21 @@ app:styles({
 })
 ```
 
-A link to `shop` stays active on either tab, since they're inside the shop. Use
+A link to `shop` stays active on either tab, since they're both inside the shop. Use
 `router-link-exact-active` for a style that only applies to the exact route.
 
-Switching tabs keeps the `Shop` component mounted. Only the inner `RouterView` changes.
+Switching tabs keeps the `Shop` component mounted, and only the inner `RouterView` changes.
 
 ## Stopping the player from leaving
 
-Before every move, `back` and `forward` included, the router runs its guards. Any of them can
-cancel the move or send the player somewhere else:
+Before every move, `back` and `forward` included, the router runs its guards. Any of them can cancel
+the move, or send the player somewhere else:
 
 ![the order guards run in](../assets/diagrams/router-guard.webp)
 
-The usual case is a settings screen with changes that aren't saved yet. Put an
-`onBeforeRouteLeave` guard in the screen. It can wait for the player to answer, and the move
-waits with it:
+The classic case is a settings screen with changes that aren't saved yet. Put an
+`onBeforeRouteLeave` guard in the screen. It can wait for the player to answer, and the move waits
+right along with it:
 
 ```lua
 local Settings = Rivue.defineComponent({
@@ -280,8 +288,8 @@ local Settings = Rivue.defineComponent({
 The guard runs however the player tries to leave (Back, a tab, or a button that pushes another
 screen), and its answer decides whether the move goes ahead.
 
-Guards that concern the whole game go on the router. `beforeEach` runs for every move, and can
-return a route to go to instead:
+Guards that concern the whole game go on the router instead. `beforeEach` runs for every move, and
+can return a different route to go to:
 
 ```lua
 router.beforeEach(function(to)
@@ -292,13 +300,14 @@ router.beforeEach(function(to)
 end)
 ```
 
-A guard that errors cancels the move and logs a warning, so a bug in a guard can't send the
-player somewhere half set up.
+> [!NOTE]
+> A guard that errors cancels the move and logs a warning, so a bug in a guard can't send the
+> player somewhere half set up.
 
 ## After every move
 
-`afterEach` runs once a move is done. Together with `meta` on a route, it handles things that
-depend on which screen is open, like music or the HUD:
+`afterEach` runs once a move is done. Together with `meta` on a route, it handles anything that
+depends on which screen is open, like music or the HUD:
 
 ```lua
 local router = Router.createRouter({
@@ -322,8 +331,8 @@ A child route's `meta` includes its parents', so the shop's tabs hide the HUD to
 
 ## Animating between screens
 
-Give the `RouterView` a slot and it hands you the screen instead of showing it, so you can wrap
-it in a `Transition`:
+Give the `RouterView` a slot, and it hands you the screen instead of showing it, so you can wrap it
+in a `Transition`:
 
 ```lua
 h(Router.RouterView, nil, {
@@ -334,22 +343,23 @@ h(Router.RouterView, nil, {
 ```
 
 `mode = "out-in"` fades the old screen out before the new one fades in. The slot also gets
-`view.route`, so the animation can depend on the screen.
+`view.route`, so the animation can change depending on the screen.
 
 ## Keeping screens alive
 
-A screen is unmounted when you leave it and mounted fresh when you come back. For a shop with a
-search box and a long scrolling list, that loses the player's place. `keepAlive` keeps it:
+A screen is unmounted when you leave it, and mounted fresh when you come back. For a shop with a
+search box and a long scrolling list, that means the player loses their place. `keepAlive` keeps
+it:
 
 ```lua
 h(Router.RouterView, { keepAlive = true })
 ```
 
-Screens you leave now stay in a [KeepAlive](../api/builtins.md#keepalive): the shop is still
-scrolled where it was and the search still says "sword". Use `onActivated` and `onDeactivated`
+Screens you leave now stay in a [KeepAlive](../api/builtins.md#keepalive). The shop is still
+scrolled where it was, and the search still says "sword". Use `onActivated` and `onDeactivated`
 (see [lifecycle hooks](../api/lifecycle.md)) for work that should pause while a screen is hidden.
 
-Keeping every screen alive costs memory. If all you want back is the scroll position, use
+Keeping every screen alive costs memory, though. If all you want back is the scroll position, use
 `scrollBehavior` instead:
 
 ```lua
@@ -362,13 +372,16 @@ local router = Router.createRouter({
 })
 ```
 
-On `back` and `forward`, `savedPosition` holds where each ScrollingFrame in the screen was when
-the player left it. Returning it scrolls them back there. Any other move starts at the top.
+On `back` and `forward`, `savedPosition` holds where each ScrollingFrame in the screen was when the
+player left it, and returning it scrolls them back there. Any other move starts at the top.
 
 ## Testing navigation
 
-The router doesn't need a player or a ScreenGui. Mount the app into a Folder, move around, and
-check `currentRoute`:
+The router doesn't need a player or a ScreenGui, so testing it is painless:
+
+1. Mount the app into a Folder.
+2. Move around.
+3. Check `currentRoute`.
 
 ```lua
 local router = Router.createRouter({ routes = { lobby = Lobby, item = Item }, initial = "lobby" })
