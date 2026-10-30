@@ -1,9 +1,13 @@
+// Copyright (c) 2025-2026 linhisreal (ThisisLinh)
+// Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
+
 import { h, nextTick } from "vue"
 import DefaultTheme from "vitepress/theme"
 import type { Theme } from "vitepress"
 import DocBanner from "./DocBanner.vue"
 import HomeFooter from "./HomeFooter.vue"
 import Landing from "./Landing.vue"
+import Mermaid from "./Mermaid.vue"
 import NotFound from "./NotFound.vue"
 import OutlineTree from "./OutlineTree.vue"
 import PageActions from "./PageActions.vue"
@@ -42,8 +46,8 @@ export default {
 	enhanceApp({ app, router }) {
 		app.component("PageActions", PageActions)
 		app.component("BlogLayout", BlogLayout)
+		app.component("Mermaid", Mermaid)
 		if (typeof document === "undefined") return
-		document.fonts.ready.then(() => document.documentElement.setAttribute("data-fonts", "ready"))
 		document.addEventListener("click", onSearchToggleClick, true)
 		document.addEventListener("click", onHeadingAnchorClick)
 		document.addEventListener("click", onCodeTabClick)

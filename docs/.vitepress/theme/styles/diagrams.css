@@ -1,9 +1,18 @@
-.vp-doc .mermaid {
+/* Copyright (c) 2025-2026 linhisreal (ThisisLinh) */
+/* Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE. */
+
+/* the zoom dialog shows a copy of the SVG outside .vp-doc */
+:is(.vp-doc .mermaid, .fd-zoom) {
 	--fd-mm-card: #ffffff;
 	--fd-mm-node: #eef2f7;
 	--fd-mm-border: #d0d7de;
 	--fd-mm-edge: #59636e;
 	--fd-mm-group: #8c959f;
+	--fd-mm-start: #1f6feb;
+	--fd-mm-ok: #2dbd8b;
+}
+
+.vp-doc .mermaid {
 	display: flex;
 	justify-content: center;
 	margin: 16px 0;
@@ -14,77 +23,95 @@
 	background: var(--fd-mm-card);
 }
 
-.vp-doc .mermaid svg {
+.fd-zoom svg.fd-zoom-figure {
+	background: var(--fd-mm-card);
+}
+
+:is(.vp-doc .mermaid svg, .fd-zoom svg.fd-zoom-figure) {
 	max-width: 100%;
 	height: auto;
 	font-family: var(--vp-font-family-base) !important;
 }
 
-.vp-doc .mermaid foreignObject {
+:is(.vp-doc .mermaid, .fd-zoom) foreignObject {
 	overflow: visible;
 }
 
-.vp-doc .mermaid :is(p, span, div) {
+:is(.vp-doc .mermaid, .fd-zoom) :is(p, span, div) {
 	margin: 0;
 	line-height: 1.5;
 }
 
-.vp-doc .mermaid :is(.node rect, .node polygon, .node circle, .node path, rect.actor) {
+:is(.vp-doc .mermaid, .fd-zoom) :is(.node rect, .node polygon, .node circle, .node path, rect.actor) {
 	fill: var(--fd-mm-node) !important;
 	stroke: var(--fd-mm-border) !important;
 	stroke-width: 1px !important;
 	rx: 6px;
 }
 
-.vp-doc .mermaid :is(.nodeLabel, .label, .edgeLabel, text.actor, text.actor > tspan, .messageText, .noteText, .loopText) {
+/* nodes a diagram tags with :::start or :::ok */
+:is(.vp-doc .mermaid, .fd-zoom) .node.start {
+	--fd-mm-tag: var(--fd-mm-start);
+}
+
+:is(.vp-doc .mermaid, .fd-zoom) .node.ok {
+	--fd-mm-tag: var(--fd-mm-ok);
+}
+
+:is(.vp-doc .mermaid, .fd-zoom) .node:is(.start, .ok) :is(rect, polygon, circle, path) {
+	fill: color-mix(in oklab, var(--fd-mm-tag) 16%, var(--fd-mm-node)) !important;
+	stroke: var(--fd-mm-tag) !important;
+}
+
+:is(.vp-doc .mermaid, .fd-zoom) :is(.nodeLabel, .label, .edgeLabel, text.actor, text.actor > tspan, .messageText, .noteText, .loopText, :is(.noteText, .loopText) > tspan) {
 	fill: var(--vp-c-text-1) !important;
 	color: var(--vp-c-text-1) !important;
 	font-family: var(--vp-font-family-base) !important;
 }
 
-.vp-doc .mermaid :is(.messageText, .edgeLabel) {
+:is(.vp-doc .mermaid, .fd-zoom) :is(.messageText, .edgeLabel) {
 	fill: var(--vp-c-text-2) !important;
 	color: var(--vp-c-text-2) !important;
 }
 
-.vp-doc .mermaid :is(.edgeLabel, .edgeLabel rect, .edgeLabel p, .edgeLabel span, .labelBkg) {
+:is(.vp-doc .mermaid, .fd-zoom) :is(.edgeLabel, .edgeLabel rect, .edgeLabel p, .edgeLabel span, .labelBkg) {
 	background: var(--fd-mm-card) !important;
 	fill: var(--fd-mm-card) !important;
 }
 
-.vp-doc .mermaid :is(.flowchart-link, .edgePath path, .messageLine0, .messageLine1, .actor-line, .relation) {
+:is(.vp-doc .mermaid, .fd-zoom) :is(.flowchart-link, .edgePath path, .messageLine0, .messageLine1, .actor-line, .relation) {
 	stroke: var(--fd-mm-edge) !important;
 	stroke-width: 1.25px !important;
 }
 
-.vp-doc .mermaid .actor-line {
+:is(.vp-doc .mermaid, .fd-zoom) .actor-line {
 	stroke: var(--vp-c-divider) !important;
 }
 
-.vp-doc .mermaid :is(marker path, .arrowheadPath, .arrowMarkerPath, #arrowhead path) {
+:is(.vp-doc .mermaid, .fd-zoom) :is(marker path, .arrowheadPath, .arrowMarkerPath, #arrowhead path) {
 	fill: var(--fd-mm-edge) !important;
 	stroke: var(--fd-mm-edge) !important;
 }
 
-.vp-doc .mermaid .note {
+:is(.vp-doc .mermaid, .fd-zoom) .note {
 	fill: var(--vp-c-brand-soft) !important;
 	stroke: var(--vp-c-brand-1) !important;
 	rx: 6px;
 }
 
-.vp-doc .mermaid .cluster rect {
+:is(.vp-doc .mermaid, .fd-zoom) .cluster rect {
 	fill: transparent !important;
 	stroke: var(--fd-mm-group) !important;
 	stroke-dasharray: 4 4;
 	rx: 10px;
 }
 
-.vp-doc .mermaid .cluster-label :is(span, p, .nodeLabel) {
+:is(.vp-doc .mermaid, .fd-zoom) .cluster-label :is(span, p, .nodeLabel) {
 	color: var(--vp-c-text-2) !important;
 	fill: var(--vp-c-text-2) !important;
 }
 
-.dark .vp-doc .mermaid {
+.dark :is(.vp-doc .mermaid, .fd-zoom) {
 	--fd-mm-card: #161616;
 	--fd-mm-node: #21262d;
 	--fd-mm-border: #30363d;
