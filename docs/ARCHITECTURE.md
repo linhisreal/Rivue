@@ -110,14 +110,16 @@ Event handlers remember the component that patched them, and watchers remember t
 
 Three queues, each with its own job:
 
-- **Micro queue:** `queueJob`/`queueEffect`, deduped, flushed on `task.defer`. Jobs queued during
-  a flush wait for the next.
-- **Frame queues:** `"render"` (RenderStepped, Heartbeat on the server) and `"heartbeat"`, deduped,
-  connected only while non-empty.
+- **Micro queue:** `queueJob`/`queueEffect`, deduped, for `"pre"` watchers and effects.
 - **Update queue:** `queueUpdate({ id, run })`, deduped and sorted by uid so parents render first.
-  A loop guard stops self-requeuing updates.
+- **Frame queues:** `"render"` (PreRender, Heartbeat on the server) and `"heartbeat"`, deduped,
+  each waiting on one `:Once()` connection while non-empty.
 
-`nextTick` waits for all of it.
+One flush on `task.defer` drains the micro and update queues in turn, micro jobs first, until both
+are empty. That means work a watcher queues still runs in the same flush.
+
+After 100 passes it warns and drops both queues, which is what stops two effects writing back and
+forth until long past the heat death of the universe. `nextTick` callbacks run once the flush ends.
 
 ```mermaid
 flowchart LR
