@@ -12,8 +12,8 @@ local TestSupport = require(game:GetService("ReplicatedStorage"):WaitForChild("T
 local assertEquals = TestSupport.assertEquals
 local assertTrue = TestSupport.assertTrue
 
---- runs fn and collects the warnings it caused, through LogService, since in Roblox each module
---- has its own globals and replacing warn here wouldn't catch Rivue's own warn calls
+--- runs fn and collects the warnings it caused, through LogService
+--- in Roblox each module has its own globals, so replacing warn here wouldn't catch Rivue's own calls
 local function captureWarnings(fn: () -> ()): { string }
 	local warnings: { string } = {}
 	local conn = game:GetService("LogService").MessageOut:Connect(function(message, kind)
@@ -505,6 +505,39 @@ local function runTests()
 		bagRoot:SetAttribute("RivueEdit", "inventory.missing=1")
 		assertEquals((inventory.value :: any).missing, nil, "fields that don't exist aren't created")
 		bagApp:unmount()
+
+		local stored = "sword"
+		local query = Rivue.customRef(function(track, trigger)
+			return {
+				get = function()
+					track()
+					return stored
+				end,
+				set = function(value)
+					stored = value
+					trigger()
+				end,
+			}
+		end)
+		local Search = Rivue.defineComponent({
+			name = "DevtoolsSearch",
+			setup = function()
+				return { query = query }
+			end,
+			render = function()
+				return Rivue.h("TextLabel", { Text = query.value })
+			end,
+		})
+		local searchContainer = Instance.new("Folder")
+		local searchApp = Rivue.createApp(Search)
+		searchApp.config.devtools = true
+		searchApp:mount(searchContainer)
+		local searchRoot = searchContainer:FindFirstChild("DevtoolsSearch") :: TextLabel
+		assertEquals(searchRoot:GetAttribute("RivueState"), 'query = "sword"', "a customRef shows its value")
+		searchRoot:SetAttribute("RivueEdit", 'query="shield"')
+		task.wait()
+		assertEquals(stored, "shield", "and can be edited")
+		searchApp:unmount()
 
 		local plain = Instance.new("Folder")
 		local quiet = Rivue.createApp(Rivue.h(Counter))
