@@ -41,7 +41,7 @@ local function attributeRef<T>(
 	assert(typeof(instance) == "Instance", "[Rivue] attributeRef() expects an Instance")
 	assert(
 		type(attributeName) == "string" and attributeName ~= "",
-		"attributeRef expects a non-empty string for attributeName"
+		"[Rivue] attributeRef() expects a non-empty string for attributeName"
 	)
 
 	debugModule.log(
@@ -172,7 +172,7 @@ end
 
 local function onStepped(callback: (time: number, deltaTime: number) -> ()): ()
 	connectForComponent("onStepped", RunService.PreSimulation, function(deltaTime: number)
-		callback(workspace.DistributedGameTime, deltaTime)
+		callback(time(), deltaTime)
 	end)
 end
 
@@ -293,6 +293,8 @@ local function loadTranslator(target: Ref<Translator?>)
 	if not player then
 		return
 	end
+	-- GetTranslatorForPlayerAsync yields and can fail, so it runs on its own thread
+	-- (https://create.roblox.com/docs/reference/engine/classes/LocalizationService)
 	task.spawn(function()
 		local ok, result = pcall(LocalizationService.GetTranslatorForPlayerAsync, LocalizationService, player)
 		if ok then
@@ -314,6 +316,7 @@ local function useTranslator(): (key: string, args: { [string]: any }?) -> strin
 		loadTranslator(created)
 		local language = useLocale()
 		reactivity.effectScope(true):run(function()
+			-- a new language needs a new Translator, since one only covers the locale it was made for
 			reactivity.watch(language, function()
 				loadTranslator(created)
 			end)
@@ -324,6 +327,8 @@ local function useTranslator(): (key: string, args: { [string]: any }?) -> strin
 	return function(key: string, args: { [string]: any }?): string
 		local loaded = source.value
 		if loaded then
+			-- FormatByKey throws on a key the table doesn't have
+			-- (https://create.roblox.com/docs/reference/engine/classes/Translator)
 			local ok, text = pcall(loaded.FormatByKey, loaded, key, args)
 			if ok then
 				return text
@@ -421,21 +426,25 @@ end
 
 export type Device = "phone" | "tablet" | "desktop" | "console"
 
+-- a touch screen whose shorter side is under this many pixels is a phone, anything bigger a tablet
 const PHONE_SHORT_SIDE = 500
 
 local device: Ref<Device>? = nil
 
 local function deviceFor(size: Vector2): Device
+	-- the ten-foot interface is Roblox on a TV, which means a console
+	-- (https://create.roblox.com/docs/reference/engine/classes/GuiService)
 	if GuiService:IsTenFootInterface() then
 		return "console"
+	-- touch with no keyboard; a touch laptop still counts as desktop
 	elseif UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
 		return if math.min(size.X, size.Y) < PHONE_SHORT_SIDE then "phone" else "tablet"
 	end
 	return "desktop"
 end
 
---- the kind of device the game runs on, shared by every caller and never stopped, so it's safe
---- to read in render, which is exactly what responsive style classes do
+--- the kind of device the game runs on, one ref shared by every caller and never stopped, so it's
+--- safe to read in render (responsive style classes do)
 local function useDevice(): Ref<Device>
 	local existing = device
 	if existing then
@@ -462,6 +471,7 @@ local function classifyInput(t: Enum.UserInputType): InputType?
 	local name = tostring(t)
 	if string.find(name, "Gamepad", 1, true) then
 		return "gamepad"
+	-- a mouse comes with a keyboard, so it counts as keyboard input
 	elseif string.find(name, "Mouse", 1, true) then
 		return "keyboard"
 	end
@@ -503,6 +513,7 @@ local function useSafeArea(): Ref<SafeArea>
 	end
 
 	local function read(): SafeArea
+		-- space the top bar and other core UI cover, in pixels from each edge
 		local topLeft, bottomRight = GuiService:GetGuiInset()
 		return { top = topLeft.Y, left = topLeft.X, bottom = bottomRight.Y, right = bottomRight.X }
 	end
@@ -543,9 +554,9 @@ export type GamepadFocusOptions = {
 	restore: boolean?,
 }
 
---- selects `target` (usually a template ref) for gamepad navigation when the component mounts,
---- and when the player switches to a gamepad with nothing selected, since otherwise a gamepad
---- player opening a menu has to press the select button before anything responds
+--- selects `target` (usually a template ref) for gamepad navigation on mount, and again when the
+--- player switches to a gamepad with nothing selected
+--- without it, a gamepad player opening a menu has to press select before anything responds
 local function useGamepadFocus(target: Ref<any>, options: GamepadFocusOptions?)
 	if not RunService:IsClient() then
 		return
@@ -605,7 +616,7 @@ local function lerp<T>(a: T, b: T, t: number): T
 	return from:Lerp(b, t)
 end
 
---- works for numbers and anything with :Lerp, and only info's time, style and direction are used
+--- works for numbers and anything with :Lerp; only info's time, style and direction are used
 local function useTween<T>(source: Ref<T> | () -> T, info: TweenInfo): Ref<T>
 	local getter = toGetter(source)
 	local out = reactivity.ref(getter())
@@ -701,6 +712,12 @@ local function useSpring<T>(source: Ref<T> | () -> T, opts: SpringOptions?): Ref
 	local conn: RBXScriptConnection? = nil
 
 	local function step(dt: number)
+		-- a damped harmonic oscillator per number, with speed as the natural frequency ω and damping as
+		-- the damping ratio ζ (https://en.wikipedia.org/wiki/Harmonic_oscillator#Damped_harmonic_oscillator):
+		--   a = ω²(target - x) - 2ζω·v        ζ < 1 bounces, ζ = 1 settles fastest without overshoot
+		-- stepped with semi-implicit Euler (v first, then x with the new v), at most 1/120 s a step, so one
+		-- long frame can't make a stiff spring overshoot and blow up
+		-- (https://en.wikipedia.org/wiki/Semi-implicit_Euler_method)
 		local steps = math.max(1, math.ceil(dt / (1 / 120)))
 		local h = dt / steps
 		for _ = 1, steps do

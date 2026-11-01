@@ -103,7 +103,6 @@ export type AsyncOptions<T> = {
 	initial: T?,
 	--- hold a surrounding Suspense on its fallback while loading (on by default)
 	suspense: boolean?,
-	--- Don't warn in Studio when `fn` errors
 	silent: boolean?,
 }
 
@@ -148,13 +147,14 @@ function composables.useAsync<T>(fn: (...any) -> T, options: AsyncOptions<T>?): 
 		end
 		task.spawn(function(...: any)
 			local ok, result = pcall(fn, ...)
+			-- a later call or an unmount made this result stale
 			if disposed or id ~= latest then
 				return
 			end
 			if ok then
 				data.value = result
 			else
-				err.value = result
+				err.value = if result == nil then "[Rivue] useAsync failed without an error message" else result
 				if not opts.silent and RunService:IsStudio() then
 					warn(`[Rivue] useAsync failed: {result}`)
 				end
