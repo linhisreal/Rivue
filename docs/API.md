@@ -23,6 +23,7 @@ this page. Coming from Vue? Read [Rivue for Vue developers](VUE.md) first.
 [watchSyncEffect()](api/reactivity-core.md#watchsynceffect) ·
 [watch()](api/reactivity-core.md#watch) ·
 [onWatcherCleanup()](api/reactivity-core.md#onwatchercleanup) ·
+[getCurrentWatcher()](api/reactivity-core.md#getcurrentwatcher) ·
 [onEffectCleanup()](api/reactivity-core.md#oneffectcleanup)
 
 **[Utilities](api/reactivity-utilities.md)**
