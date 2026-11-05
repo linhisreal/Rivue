@@ -20,6 +20,9 @@ local debugModule = require("./debug")
 local scheduler = {}
 
 const MAX_JOB_RUNS = 100
+-- Roblox errors once deferred threads defer more than 80 levels deep, so we stop short and
+-- hand the rest to the next Heartbeat, which starts again from zero (the re-entrancy limit in
+-- https://create.roblox.com/docs/scripting/events/deferred)
 const MAX_DEFER_DEPTH = 60
 
 local deferDepth = 0
@@ -52,6 +55,7 @@ local function defer(item: thread | () -> ()): ()
 	end)
 end
 
+-- callers that queued the same fn share one job, and it's only cancelled once every holder lets go
 local function holdJob(job: Job, queued: { [() -> ()]: Job }): JobHandle
 	local released = false
 	return {
@@ -84,6 +88,8 @@ local function enqueue(fn: () -> (), queue: { Job }, queued: { [() -> ()]: Job }
 	return job, true
 end
 
+-- jobs reuse one idle coroutine instead of spawning a thread each, like GoodSignal's free runner;
+-- a job that yields keeps its runner, and the next job gets a fresh one
 local freeRunner: thread? = nil
 
 local function runOnRunner(label: string, fn: () -> ()): ()
@@ -132,6 +138,7 @@ local function queueFrameJob(mode: FrameMode, fn: () -> ()): JobHandle
 	local job = enqueue(fn, frameQueues[mode], queued)
 	if not frameScheduled[mode] then
 		frameScheduled[mode] = true
+		-- PreRender never fires on a server
 		local event = if mode == "render" and RunService:IsClient() then RunService.PreRender else RunService.Heartbeat
 		event:Once(function()
 			flushFrame(mode)
@@ -146,8 +153,12 @@ export type UpdateJob = {
 }
 
 local microQueue: { Job } = {}
+-- a queue and its spare swap on every run, so jobs queued while one runs land in the other table
+-- and neither gets reallocated
+local microSpare: { Job } = {}
 local microQueued: { [() -> ()]: Job } = {}
 local updateQueue: { UpdateJob } = {}
+local updateSpare: { UpdateJob } = {}
 local updateQueued: { [UpdateJob]: true } = {}
 local tickQueue: { thread | () -> () } = {}
 local flushScheduled = false
@@ -172,18 +183,23 @@ end
 
 local function runMicroJobs(): ()
 	local q = microQueue
-	microQueue = {}
+	microQueue = microSpare
+	microSpare = q
 	table.clear(microQueued)
 	for _, job in q do
 		if not job.cancelled and withinRunLimit(job.fn) then
 			runJob("queued job", job.fn)
 		end
 	end
+	table.clear(q)
 end
 
 local function runUpdates(): ()
 	local q = updateQueue
-	updateQueue = {}
+	updateQueue = updateSpare
+	updateSpare = q
+	-- ids grow from parent to child, so parents render first, as in Vue's flushJobs
+	-- (https://github.com/vuejs/core/blob/main/packages/runtime-core/src/scheduler.ts)
 	table.sort(q, byId)
 	for _, job in q do
 		updateQueued[job] = nil
@@ -191,8 +207,13 @@ local function runUpdates(): ()
 			debugModule.safeCall("component update", job.run :: () -> ...unknown)
 		end
 	end
+	table.clear(q)
 end
 
+-- one flush:
+--   1. run queued effects and jobs until none are left
+--   2. render the queued component updates in id order, then go back to 1 for what they queued
+--   3. once both queues are empty, resume nextTick callbacks and waiting threads
 local function flush(): ()
 	flushScheduled = false
 	isFlushing = true
@@ -206,6 +227,7 @@ local function flush(): ()
 	end
 	isFlushing = false
 	flushThread = nil
+	-- the re-queue limit counts per flush
 	table.clear(runCounts)
 
 	local ticks = tickQueue
@@ -247,8 +269,8 @@ function scheduler.queueEffect(fn: () -> ()): ()
 	queueMicro(fn)
 end
 
---- queues a component re-render, and updates are batched and run parents first, so a child
---- re-rendered by its parent this flush doesn't render twice
+--- queues a component re-render; updates are batched and run parents first, so a child its parent
+--- re-renders in the same flush renders once
 function scheduler.queueUpdate(job: UpdateJob): ()
 	if updateQueued[job] then
 		return
@@ -258,8 +280,8 @@ function scheduler.queueUpdate(job: UpdateJob): ()
 	scheduleFlush()
 end
 
---- runs fn after pending effects and updates, or yields the current thread until then when
---- called without fn (effects and updates those queue in turn also run first)
+--- runs fn once pending effects and updates are done, or without fn, yields until then
+--- (effects and updates those queue run first too)
 function scheduler.nextTick(fn: (() -> ())?): ()
 	if fn then
 		table.insert(tickQueue, fn)
@@ -267,6 +289,8 @@ function scheduler.nextTick(fn: (() -> ())?): ()
 		return
 	end
 	local thread = coroutine.running()
+	-- a component update calling nextTick() runs on the flush thread itself, and the tick queue only
+	-- drains when this flush ends, so waiting there would never resume
 	if thread == flushThread then
 		defer(thread)
 	else
