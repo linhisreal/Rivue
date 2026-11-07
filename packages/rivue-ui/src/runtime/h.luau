@@ -29,8 +29,9 @@ local function isNestedList(child: unknown): boolean
 	return type(child) == "table" and (child :: { [unknown]: unknown }).type == nil
 end
 
---- copies a children list, and a nested list ({ header, hFor(...), footer }) becomes a Fragment,
---- so its keyed diff stays separate and its siblings keep their positions
+--- copies a children list
+--- a nested list ({ header, hFor(...), footer }) becomes a Fragment, so its keyed diff stays apart
+--- and its siblings keep their positions
 local function copyChildren(list: { [number]: unknown }): { Child }
 	local out = table.clone(list) :: { [number]: unknown }
 	for i = 1, table.maxn(out) do
@@ -91,6 +92,8 @@ end
 
 local function directiveName(key: string): string?
 	local second = string.byte(key, 2)
+	-- a directive key is "v" (118) then an uppercase letter (65-90), as in vModel or vShow;
+	-- comparing bytes skips a string.sub for every prop
 	if string.byte(key, 1) ~= 118 or not second or second < 65 or second > 90 then
 		return nil
 	end
@@ -380,7 +383,25 @@ local function hFor<T>(list: { T }, mapper: (item: T, index: number) -> VNode?):
 	return out
 end
 
+local function createIf(cond: () -> boolean, yes: () -> VNode?, no: (() -> VNode?)?): VNode
+	local node = h(Fragment, nil, nil)
+	node._block = { kind = "if", cond = cond, yes = yes, no = no }
+	return node
+end
+
+local function createFor<T>(
+	source: () -> { T },
+	keyOf: (item: T, index: number) -> unknown,
+	row: (item: T, index: number) -> VNode?
+): VNode
+	local node = h(Fragment, nil, nil)
+	node._block = { kind = "for", source = source, keyOf = keyOf, row = row }
+	return node
+end
+
 return {
+	createFor = createFor,
+	createIf = createIf,
 	h = h,
 	Fragment = Fragment,
 	mergeProps = mergeProps,
