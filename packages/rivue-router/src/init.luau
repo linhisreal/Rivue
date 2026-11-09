@@ -105,6 +105,8 @@ export type RouterOptions = {
 	backKeys: { Enum.KeyCode }?,
 }
 
+-- the same bit values as Vue Router's
+-- (https://router.vuejs.org/guide/advanced/navigation-failures.html)
 local NavigationFailureType = table.freeze({
 	aborted = 4,
 	cancelled = 8,
@@ -164,6 +166,7 @@ local function isNavigationFailure(value: any, kind: number?): boolean
 	if type(value) ~= "table" or type(value.type) ~= "number" or value.to == nil then
 		return false
 	end
+	-- failure types are bit flags, as in Vue Router, so `kind` can ask about several at once
 	return kind == nil or bit32.band(value.type, kind) ~= 0
 end
 
@@ -498,6 +501,8 @@ local function createRouter(options: RouterOptions): Router
 		if not behavior then
 			return
 		end
+		-- waits for the new screen to render, so the ScrollingFrames it scrolls exist, as Vue Router
+		-- does (https://router.vuejs.org/guide/advanced/scroll-behavior.html)
 		Rivue.nextTick(function()
 			local ok, position = pcall(behavior, to, from, saved)
 			if not ok then
@@ -552,6 +557,14 @@ local function createRouter(options: RouterOptions): Router
 		pending += 1
 		local id = pending
 
+		-- guards run in Vue Router's order (https://router.vuejs.org/guide/advanced/navigation-guards.html):
+		--   1. leave guards of the routes being left, innermost first
+		--   2. global beforeEach
+		--   3. update guards of routes that stay
+		--   4. beforeEnter of routes being entered
+		--   5. lazy route components load
+		--   6. global beforeResolve
+		--   7. the route changes, then afterEach hooks
 		local queue: { Guard } = {}
 		local fromMatched, toMatched = from.matched :: { any }, to.matched :: { any }
 		for i = #fromMatched, 1, -1 do
@@ -580,6 +593,7 @@ local function createRouter(options: RouterOptions): Router
 		end
 		local function runGuards(list: { Guard }): (boolean, NavigationFailure?)
 			for _, guard in list do
+				-- a guard can yield (on a confirm dialog, say), and a newer navigation may start meanwhile
 				local ok, result = pcall(guard, to, from)
 				if pending ~= id then
 					local cancelled = failure(NavigationFailureType.cancelled, to, from)
@@ -609,6 +623,8 @@ local function createRouter(options: RouterOptions): Router
 						matched = redirected.matched,
 						redirectedFrom = to,
 					}) :: any
+					-- a redirect out of a back or forward step becomes a push, since the history entry it popped to
+					-- isn't the one shown anymore
 					local nextKind = if location.replace then "replace" elseif kind == "pop" then "push" else kind
 					return true, navigate(nextKind, redirected, nil, depth + 1)
 				end
@@ -1027,7 +1043,7 @@ local RouterLink = table.freeze({
 })
 
 return table.freeze({
-	version = "0.3.0-beta.1",
+	version = "0.3.0-beta.2",
 	createRouter = createRouter,
 	useRouter = useRouter,
 	useRoute = useRoute,

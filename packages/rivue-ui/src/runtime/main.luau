@@ -102,6 +102,9 @@ Rivue.onWatcherCleanup = reactivity.onWatcherCleanup
 Rivue.getCurrentWatcher = reactivity.getCurrentWatcher
 Rivue.onEffectCleanup = reactivity.onEffectCleanup
 
+-- a watcher made during setup stops when its component unmounts (runUnmounted), as in Vue
+-- (https://vuejs.org/guide/essentials/watchers.html#stopping-a-watcher)
+-- outside setup there's no instance, and the caller has to stop it
 local function trackForCleanup(handle: WatchHandle | Effect)
 	local currentInstance = componentModule.getCurrentInstance()
 	if currentInstance then
@@ -188,6 +191,7 @@ function Rivue.defineComponent(opts: ComponentOptions | SetupFunction, extra: Co
 	if Rivue.dev and options.setup == nil and options.render == nil then
 		warn(`[Rivue] defineComponent({options.name or "Anonymous"}) needs a setup() or render()`)
 	end
+	-- where defineComponent was called, so the DevTools plugin can open the component's script
 	local source, line = debug.info(2, "sl")
 	return {
 		__is_component = true :: true,
@@ -210,8 +214,8 @@ export type StoryOptions = {
 	styles: { [string]: Props }?,
 }
 
---- a storybook story for UI Labs, Hoarcekat or any plugin that takes function stories, and with
---- controls it's a UI Labs generic story that re-renders the component when a control changes
+--- a storybook story for UI Labs, Hoarcekat or any plugin that takes function stories
+--- with controls it becomes a UI Labs generic story that re-renders when a control changes
 function Rivue.story(component: ComponentDef, options: StoryOptions?): any
 	local opts: StoryOptions = options or {}
 	local function mount(target: Instance, controls: { [string]: any }?): App
@@ -317,6 +321,7 @@ Rivue.useAsync = composables.useAsync
 Rivue.scheduler = scheduler
 
 function Rivue.queueJob(fn: () -> (), opts: QueueOptions?): JobHandle
+	-- a job queued from setup is cancelled on unmount if it hasn't run yet
 	local jobHandle = scheduler.queueJob(fn, opts)
 	local currentInstance = componentModule.getCurrentInstance()
 	if currentInstance then
@@ -350,10 +355,12 @@ Rivue.useGamepadFocus = robloxModule.useGamepadFocus
 Rivue.useTween = robloxModule.useTween
 Rivue.useSpring = robloxModule.useSpring
 
-Rivue.version = "0.10.0-rc.1"
+Rivue.version = "0.10.0-rc.2"
 
 function Rivue.bind<T>(getter: () -> T): T
 	assert(type(getter) == "function", "[Rivue] bind() expects a function")
+	-- a marker the props code finds with rawget; with vapor on, the child watches the getter itself
+	-- and that one prop updates without the parent rendering again
 	return table.freeze({ __rivueBinding = getter }) :: any
 end
 
