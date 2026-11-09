@@ -154,6 +154,15 @@ Vue's compiler would hoist for you, you can hoist by hand: build them once outsi
 ([Hoisting static parts](api/render-function.md#hoisting-static-parts)). `memo` and keys cover the
 rest.
 
+### Vapor mode
+
+Vue 3.6 adds Vapor mode, where components render once and update the DOM directly. Rivue has an
+experimental version of it. A component with `vapor = true` renders once, state reaches Instances
+through bindings, and `Rivue.createIf` and `Rivue.createFor` stand in for `v-if` and `v-for`.
+
+The catch is that Vue compiles templates into that form for you, while in Rivue you write the
+bindings yourself. See [Vapor mode](api/vapor.md) for the details.
+
 ### Instances instead of the DOM
 
 Element types are Roblox ClassNames, and props are Instance properties and events. Styling is just

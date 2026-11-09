@@ -654,6 +654,31 @@ app:mount(Instance.new("Folder"))
 
 ---
 
+## app.config.experimental
+
+Turns on features that aren't stable yet. Right now there's only one:
+[Vapor mode](vapor.md), for components that render once.
+
+```lua signature
+app.config.experimental: { vapor: boolean? }?
+```
+
+> [!WARNING]
+> Experimental features can change between releases, so don't get too attached. Set it before
+> `app:mount()`.
+
+### Example
+
+```lua
+local App = Rivue.defineComponent({ name = "App", render = function() return h("Frame") end })
+
+local app = Rivue.createApp(App)
+app.config.experimental = { vapor = true }
+app:mount(Instance.new("Folder"))
+```
+
+---
+
 ## app.config.performance
 
 Marks each component's `setup`, render and patch in Roblox's MicroProfiler, the same way Vue's
