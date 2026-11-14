@@ -9,7 +9,6 @@ local hModule = require("./h")
 local reactivity = require("./reactivity")
 local Pool = require("./pool")
 local scheduler = require("./scheduler")
-local utils = require("./utils")
 local directives = require("./directives")
 local robloxModule = require("./roblox")
 
@@ -156,6 +155,7 @@ local function toUDim(v: unknown): UDim
 	return if type(v) == "number" then UDim.new(0, v) else v :: UDim
 end
 
+-- weak keys here and below, so these tables never keep a destroyed Instance alive
 local elementHandlers: { [Instance]: { [string]: any } } = setmetatable({}, { __mode = "k" }) :: any
 local elementOwners: { [Instance]: any } = setmetatable({}, { __mode = "k" }) :: any
 
@@ -219,6 +219,11 @@ local function oneLine(text: string): string
 	return (string.gsub(text, "[\t\n]", " "))
 end
 
+-- one line per event, written to the channel's RivueTimeline attribute:
+--   [seq] TAB [at] TAB [kind] TAB [ms] TAB [label] TAB [detail]
+-- seq counts up from 1; at = os.clock() in ms; ms = how long it took (2 decimals), empty when untimed
+-- tabs and newlines in label and detail become spaces, so a line always splits into 6 fields
+-- only the last TIMELINE_LIMIT lines are kept; the plugin uses seq to tell which ones it hasn't seen
 local function devtoolsEvent(kind: string, label: string, detail: string?, ms: number?)
 	if next(devtoolsChannels) == nil then
 		return
@@ -316,6 +321,7 @@ type LayoutOptions = {
 
 local function layoutOptions(value: any): LayoutOptions
 	if value == "grid" then
+		-- 100 x 100 is UIGridLayout's own default cell size
 		return { grid = UDim2.fromOffset(100, 100), direction = "horizontal" }
 	elseif type(value) == "string" then
 		return { direction = value :: any }
@@ -486,6 +492,7 @@ local sugarSpecs: { [string]: SugarSpec } = {
 		className = "UITextSizeConstraint",
 		apply = function(c: Instance, v: any)
 			local constraint = c :: UITextSizeConstraint
+			-- 1 and 100 are the defaults a new UITextSizeConstraint starts with
 			constraint.MinTextSize = v.min or 1
 			constraint.MaxTextSize = v.max or 100
 		end,
@@ -551,6 +558,8 @@ local function classHasProp(inst: Instance, prop: string, className: string?): b
 		return cached
 	end
 
+	-- reading a property a class doesn't have throws, and the answer is the same for every
+	-- Instance of that class, so it's cached by ClassName
 	local has = pcall(function()
 		return (inst :: any)[prop]
 	end)
@@ -567,6 +576,7 @@ local function tryGetSignal(inst: Instance, evName: string): (RBXScriptSignal?, 
 		return member, false
 	end
 
+	-- not an event, so try it as a property name (onText on a TextBox listens for Text changes)
 	local okProp, signal = pcall(function()
 		return inst:GetPropertyChangedSignal(evName)
 	end)
@@ -678,6 +688,7 @@ local function bindProp(inst: Instance, key: string, getter: () -> unknown, vnod
 	local eff = reactivity.effect(function()
 		local value = getter()
 		-- untracked, since in Immediate signal mode handlers run here and would become deps
+		-- (https://create.roblox.com/docs/scripting/events/deferred)
 		reactivity._untracked(function()
 			applyProp(inst, key, value, bindings[BINDING_VNODE])
 		end)
@@ -846,6 +857,8 @@ local function withPreservedTextState(el: Instance, fn: () -> (), textFromProps:
 		return
 	end
 
+	-- a re-render while the player types would otherwise reset their text, move the cursor to the
+	-- end and drop focus
 	local box = el :: TextBox
 	local focused = UserInputService:GetFocusedTextBox() == box
 	local text = box.Text
@@ -853,6 +866,7 @@ local function withPreservedTextState(el: Instance, fn: () -> (), textFromProps:
 
 	fn()
 
+	-- Text isn't bound, so what the player typed wins over the render
 	if not textFromProps and box.Text ~= text then
 		box.Text = text
 	end
@@ -892,9 +906,10 @@ local function runTransitionHooks(vnode: RenderVNode, name: string, fn: ((el: In
 	end
 end
 
---- keeps only the properties this element has, so one preset can serve a Frame and a TextLabel
---- (one unknown property makes TweenService reject the whole tween), and a function value gets
---- the current value and returns the goal, for relative moves like "20 px below where it is"
+--- keeps only the properties this element has, so one preset can serve a Frame and a TextLabel;
+--- one unknown property makes TweenService reject the whole tween
+--- a function value gets the current value and returns the goal, for relative moves like
+--- "20 px below where it is"
 local function resolveGoals(el: Instance, goals: { [string]: any }): { [string]: any }
 	local out = {}
 	for k, v in goals do
@@ -1222,6 +1237,7 @@ local function syncStates(vnode: RenderVNode, el: Instance)
 		table.insert(
 			created.conns,
 			gui.MouseLeave:Connect(function()
+				-- a press dragged off the element counts as let go, the way a button's pressed look works
 				created.active.pressed = false
 				setInteraction(el, "hover", false)
 			end)
@@ -1261,6 +1277,9 @@ local function syncStates(vnode: RenderVNode, el: Instance)
 	applyStates(el, current)
 end
 
+-- a child of one of these places its siblings by LayoutOrder when SortOrder is LayoutOrder, and
+-- ties go to whichever child was parented first, so every child gets its own order
+-- (https://create.roblox.com/docs/reference/engine/classes/UIGridStyleLayout#SortOrder)
 const LAYOUT_CLASSES: { [string]: boolean } =
 	table.freeze({ UIListLayout = true, UIGridLayout = true, UIPageLayout = true, UITableLayout = true }) :: any
 
@@ -1275,6 +1294,7 @@ end
 
 local appliedLayoutOrder: { [Instance]: number } = setmetatable({}, { __mode = "k" }) :: any
 
+-- fresh orders are spaced this far apart, so rows added later fit in the gaps without renumbering
 const LAYOUT_STEP = 64
 
 local function collectLayoutTargets(children: { Child }, out: { GuiObject })
@@ -1315,9 +1335,9 @@ local function writeLayoutOrder(el: GuiObject, value: number)
 end
 
 --- gives children increasing LayoutOrder in list order, so a layout shows them as rendered
---- the longest run of children already in order keeps its values, and only the others get written,
---- into the gaps between their neighbours, so removing, appending or prepending a row writes one
---- value (fragments are counted through, and a child that sets LayoutOrder itself keeps it)
+--- the longest run already in order keeps its values and the rest are written into the gaps between
+--- neighbours, so removing, appending or prepending a row writes one value
+--- fragments are counted through, and a child that sets LayoutOrder itself keeps it
 local function syncLayoutOrder(children: { Child })
 	local els: { GuiObject } = {}
 	collectLayoutTargets(children, els)
@@ -1326,6 +1346,8 @@ local function syncLayoutOrder(children: { Child })
 		return
 	end
 
+	-- longest increasing run of the orders already written, by patience sorting in O(n log n),
+	-- the same way Vue's keyed diff picks the nodes it doesn't move
 	local tails: { number } = {}
 	local tailAt: { number } = {}
 	local before: { number } = table.create(n, 0)
@@ -1353,6 +1375,11 @@ local function syncLayoutOrder(children: { Child })
 		k = before[k]
 	end
 
+	-- everything else goes into the gap between its kept neighbours, e.g. rows at 64, 128, 192:
+	--   insert between the first two  -> 64 + 64 // 2 = 96
+	--   append                         -> 192 + 64 = 256
+	--   prepend                        -> 64 - 64 = 0
+	-- a gap too small for its rows renumbers the whole list as 64, 128, 192, ...
 	local i = 1
 	local low: number? = nil
 	while i <= n do
@@ -1711,10 +1738,15 @@ local function patchKeyedChildren(
 	local oldList: { Child } = oldChildren or {}
 	local newList: { Child } = newChildren or {}
 
+	-- matching by key and patching is the whole job: unlike Vue's DOM diff
+	-- (https://github.com/vuejs/core/blob/main/packages/runtime-core/src/renderer.ts) nothing has to
+	-- move, since a layout orders siblings by LayoutOrder, not by when they were parented, and
+	-- syncLayoutOrder sets that afterwards
 	local oldMap: { [unknown]: VNode } = {}
 	local duplicates: { VNode }? = nil
 	for _, oc in oldList do
 		if type(oc) == "table" and oc.key ~= nil then
+			-- a repeated key keeps its first node, and the others are unmounted below
 			if oldMap[oc.key] then
 				duplicates = duplicates or {}
 				table.insert(duplicates :: { VNode }, oc)
@@ -1727,6 +1759,7 @@ local function patchKeyedChildren(
 	local seenKeys: { [unknown]: true }? = if IS_STUDIO then {} else nil
 	local reusedUnkeyed: { [number]: true } = {}
 
+	-- maxn rather than #, since a condition that rendered nil leaves a hole in the list
 	for i = 1, table.maxn(newList) do
 		local nc = newList[i]
 		if type(nc) ~= "table" then
@@ -1757,6 +1790,7 @@ local function patchKeyedChildren(
 				patch(nil, nc, parent, poolOpt)
 			end
 		else
+			-- an unkeyed child is matched by position
 			local oc = oldList[i]
 			if oc ~= nc then
 				nc = cloneIfMounted(nc :: RenderVNode) :: any
@@ -2078,20 +2112,20 @@ local function applyDevtoolsEdit(inst: ComponentInstance, el: Instance)
 	local field: unknown = "value"
 	local current = rawget(target, "_value")
 	for i = 2, #segments do
-		local raw: any = reactivity.toRaw(current)
-		if type(raw) ~= "table" then
+		local unwrapped: any = reactivity.toRaw(current)
+		if type(unwrapped) ~= "table" then
 			return
 		end
 		local segment: unknown = segments[i]
-		if raw[segment] == nil then
+		if unwrapped[segment] == nil then
 			segment = tonumber(segments[i])
 		end
-		if segment == nil or raw[segment] == nil then
+		if segment == nil or unwrapped[segment] == nil then
 			return
 		end
 		holder = if i == 2 then (target :: any).value else holder[field]
 		field = segment
-		current = raw[segment]
+		current = unwrapped[segment]
 	end
 	local value: unknown = nil
 	if type(current) == "number" then
@@ -2136,8 +2170,8 @@ componentModule.devtoolsHooks.emit = function(
 end
 
 --- mirrors a component's name, props and state onto its root Instance for the DevTools plugin
---- it reads refs' raw values, so it never adds dependencies to the render, and without `renderMs`
---- it refreshes the mirror for a change that didn't render, so the render count stays put
+--- reads refs' raw values, so the mirror never becomes a render dependency
+--- without `renderMs` it's a refresh for a change that didn't render, and the render count stays put
 local function writeDevtools(inst: ComponentInstance, el: Instance, renderMs: number?)
 	if not devtoolsEditConns[el] then
 		devtoolsEditConns[el] = el:GetAttributeChangedSignal("RivueEdit"):Connect(function()
@@ -2187,8 +2221,9 @@ local function writeDevtools(inst: ComponentInstance, el: Instance, renderMs: nu
 	end
 end
 
---- a vapor component only renders once, so this keeps its DevTools mirror current as its props
---- and state refs change (the watcher belongs to the component's scope and stops on unmount)
+--- a vapor component only renders once, so this keeps its DevTools mirror current as its props and
+--- state refs change
+--- the watcher belongs to the component's scope, so it stops on unmount
 local function watchVaporDevtools(inst: ComponentInstance)
 	local scope = inst._scope
 	if not scope then
@@ -2222,6 +2257,7 @@ local function watchVaporDevtools(inst: ComponentInstance)
 			end,
 		})
 		watcher.run()
+		return nil
 	end)
 end
 
@@ -2527,6 +2563,8 @@ local function propsEqualSwappingHandlers(oldProps: Props?, newProps: Props?, vn
 			end
 		end
 	end
+	-- every new key matched, so the tables are equal when old has no extra keys:
+	--   count = #keys(new) - #keys(old) == 0
 	for _ in oldProps do
 		count -= 1
 	end

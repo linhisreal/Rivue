@@ -17,7 +17,6 @@ local Theme = require(script.Parent:WaitForChild("Theme"))
 local TAG = "RivueComponent"
 local CHANNEL_TAG = "RivueDevToolsChannel"
 local MAX_EVENTS = 100
-local INDENT = 14
 local KINDS = { "render", "emit", "navigation", "network", "warning" }
 local NETWORK_KINDS = { request = true, send = true, event = true, state = true }
 local MAX_NETWORK = 200
@@ -242,6 +241,7 @@ local function collect()
 end
 
 local pending = false
+-- rebuilds the tree at most every 0.2 s, so a burst of attribute changes costs one pass
 local function refreshSoon()
 	if pending or paused.value then
 		return
@@ -297,6 +297,7 @@ local function ingestPerf(added: { TimelineEntry })
 		row.renders += 1
 		row.totalMs += ms
 		row.maxMs = math.max(row.maxMs, ms)
+		-- detail is the render trigger: "mount", up to 3 things that changed, or "parent"
 		local cause = if entry.detail == "" then "parent" else entry.detail
 		row.causes[cause] = (row.causes[cause] or 0) + 1
 		local list = slowest or table.clone(perfSlowest.value)
@@ -328,6 +329,8 @@ local function ingestNetwork(added: { TimelineEntry })
 		if not NETWORK_KINDS[entry.kind] then
 			continue
 		end
+		-- details look like "ok · 84 B" (request), "84 B" (send, event) or "v3 = {...}" (state)
+		-- the byte count is validate.sizeOf's estimate, not what went over the wire
 		local bytes = tonumber(string.match(entry.detail, "(%d+) B$"))
 		local ms = tonumber(entry.ms)
 		local failed = entry.kind == "request" and string.sub(entry.detail, 1, 2) ~= "ok"
@@ -385,6 +388,8 @@ local function readTimeline(channel: Instance)
 		return
 	end
 	local raw = channel:GetAttribute("RivueTimeline")
+	-- the attribute holds the renderer's last lines (format at devtoolsEvent), old ones included
+	-- a seq past lastSeq is new; added ends up newest first
 	local added = {}
 	for line in string.gmatch(if type(raw) == "string" then raw else "", "[^\n]+") do
 		local seq, at, kind, ms, label, detail =
