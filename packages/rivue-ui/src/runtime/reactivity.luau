@@ -41,19 +41,20 @@ local function weakKeyed(): any
 	return setmetatable({}, { __mode = "k" }) :: any
 end
 
+-- weak keys, so a reactive table nobody holds anymore is collected along with its deps
 local depMap: { [unknown]: { [unknown]: Dep } } = weakKeyed()
-local depVersions: { [Dep]: number } = weakKeyed()
-local computedRefreshers: { [Dep]: () -> () } = weakKeyed()
 local isDirty: (eff: Effect) -> boolean
 local effectStack: { Effect } = {}
 local activeEffect: Effect? = nil
 
+-- a key no user table can have, for deps on looping over a table rather than one field
 const ITERATE_KEY = newproxy(false)
 const LENGTH_KEY = "__len"
 const REF_VALUE_KEY = "value"
 const COMPUTED_KEY = "computed"
 
 -- NaN ~= NaN in Luau, so compare the way Object.is does
+-- (https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/is)
 local function hasChanged(a: unknown, b: unknown): boolean
 	return a ~= b and (a == a or b == b)
 end
@@ -222,12 +223,43 @@ local function shouldWrap(value: unknown): boolean
 	return type(value) == "table" and not rawMarker[value]
 end
 
-local function clearDeps(eff: Effect)
+-- # dependency tracking
+--
+-- Vue 3.5's version counting: every dep has a version that goes up when it changes, and an
+-- effect remembers the version it saw for each dep it read
+--   dirty  ::= some dep.version ~= the version this effect saw
+-- see https://github.com/vuejs/core/blob/main/packages/reactivity/src/dep.ts
+local function newDep(): Dep
+	return { subs = {}, version = 0, refresh = nil }
+end
+
+const STALE = -1
+
+-- a rerun keeps the last run's deps linked, and only drops the ones it didn't read again
+local function markDeps(eff: Effect)
+	local seenVersions = eff.seenVersions
 	for _, dep in eff.deps do
-		dep[eff] = nil
+		seenVersions[dep] = STALE
 	end
-	table.clear(eff.deps)
-	table.clear(eff.seenVersions)
+end
+
+local function pruneDeps(eff: Effect)
+	local deps, seenVersions = eff.deps, eff.seenVersions
+	local count = #deps
+	local kept = 0
+	for i = 1, count do
+		local dep = deps[i]
+		if seenVersions[dep] == STALE then
+			seenVersions[dep] = nil
+			dep.subs[eff] = nil
+		else
+			kept += 1
+			deps[kept] = dep
+		end
+	end
+	for i = count, kept + 1, -1 do
+		deps[i] = nil
+	end
 end
 
 local errorOwner: () -> any = function()
@@ -293,15 +325,17 @@ local function createEffect(fn: () -> (), opts: EffectOptions?, onError: ((err: 
 			effect.cleanups = nil
 			runEffectCleanups(cleanups)
 		end
-		clearDeps(typedEffect)
+		markDeps(typedEffect)
 		local depth = #effectStack
 		effectStack[depth + 1] = typedEffect
 		activeEffect = typedEffect
 		local ok, err = pcall(fn :: () -> ...unknown)
+		-- an error can leave effects nested inside this one on the stack, so trim back to our depth
 		for i = #effectStack, depth + 1, -1 do
 			effectStack[i] = nil
 		end
 		activeEffect = effectStack[depth]
+		pruneDeps(typedEffect)
 
 		if effectName then
 			utils.profiler:stop(effectName)
@@ -355,7 +389,7 @@ local function createEffect(fn: () -> (), opts: EffectOptions?, onError: ((err: 
 		self.active = false
 		self.pendingTrigger = nil
 		for _, dep in self.deps do
-			dep[self] = nil
+			dep.subs[self] = nil
 		end
 		table.clear(self.deps)
 		table.clear(self.seenVersions)
@@ -386,11 +420,17 @@ local function createEffect(fn: () -> (), opts: EffectOptions?, onError: ((err: 
 end
 
 local function trackDep(dep: Dep, current: Effect, target: unknown, key: unknown)
-	current.seenVersions[dep] = depVersions[dep] or 0
-	if not dep[current] then
-		dep[current] = true
+	local seenVersions = current.seenVersions
+	-- previous is nil for a dep this effect never read, STALE for one it read last run but not yet
+	-- this run
+	local previous = seenVersions[dep]
+	seenVersions[dep] = dep.version
+	if previous == nil then
+		dep.subs[current] = true
 		local deps = current.deps
 		deps[#deps + 1] = dep
+	end
+	if previous == nil or previous == STALE then
 		local onTrack = current.onTrack
 		if onTrack then
 			onTrack({ target = target, key = key })
@@ -410,19 +450,10 @@ local function track(target: unknown, key: unknown): Dep?
 	end
 	local dep = deps[key]
 	if not dep then
-		dep = {}
+		dep = newDep()
 		deps[key] = dep
 	end
-	current.seenVersions[dep] = depVersions[dep] or 0
-	if not dep[current] then
-		dep[current] = true
-		local effectDeps = current.deps
-		effectDeps[#effectDeps + 1] = dep
-		local onTrack = current.onTrack
-		if onTrack then
-			onTrack({ target = target, key = key })
-		end
-	end
+	trackDep(dep, current, target, key)
 	return dep
 end
 
@@ -441,6 +472,7 @@ local triggerScratch: { { Effect } } = {}
 local triggerDepth = 0
 
 local function dispatch(eff: Effect, target: unknown, key: unknown)
+	-- like Vue, an effect writing state it reads doesn't re-trigger itself unless allowRecurse is set
 	if not eff.active or (eff == activeEffect and not eff.allowRecurse) then
 		return
 	end
@@ -456,7 +488,7 @@ local function dispatch(eff: Effect, target: unknown, key: unknown)
 end
 
 local function bumpDep(dep: Dep)
-	depVersions[dep] = (depVersions[dep] or 0) + 1
+	dep.version += 1
 end
 
 local function notifyDep(dep: Dep, target: unknown, key: unknown)
@@ -466,8 +498,10 @@ local function notifyDep(dep: Dep, target: unknown, key: unknown)
 		effects = {}
 		triggerScratch[triggerDepth] = effects
 	end
+	-- copy the subscribers first: a sync effect run below can subscribe or unsubscribe mid-loop, and
+	-- each nesting level gets its own scratch list so a trigger inside a trigger doesn't reuse it
 	local count = 0
-	for eff in dep do
+	for eff in dep.subs do
 		count += 1
 		effects[count] = eff
 	end
@@ -498,6 +532,8 @@ end
 local function triggerSet(target: RawTable, key: unknown, old: unknown, new: unknown)
 	trigger(target, key)
 	if old == nil or new == nil then
+		-- adding or removing a key changes what a loop over the table sees, and for a number key
+		-- what # sees
 		trigger(target, ITERATE_KEY)
 		if type(key) == "number" then
 			trigger(target, LENGTH_KEY)
@@ -636,7 +672,7 @@ function RefMT.__index(self: RefInternal, k: unknown): unknown
 		if current then
 			local dep = self._dep
 			if dep == false then
-				local created: Dep = {}
+				local created: Dep = newDep()
 				self._dep = created
 				trackDep(created, current, self, REF_VALUE_KEY)
 			else
@@ -689,12 +725,16 @@ end
 
 const PROTECTED_COMPUTED_DEPTH = 16
 local computedDepth = 0
+-- true while a computed is telling its readers it may have changed
+local notifyingFromComputed = false
 
 isDirty = function(eff: Effect): boolean
 	local seenVersions = eff.seenVersions
 	for _, dep in eff.deps do
+		-- a computed dep refreshes first, and its version only moves when its value really changed, so a
+		-- computed that recomputes to the same value doesn't rerun anything that reads it
 		local seen = seenVersions[dep] or 0
-		local refresh = computedRefreshers[dep]
+		local refresh = dep.refresh
 		if refresh then
 			if computedDepth < PROTECTED_COMPUTED_DEPTH then
 				computedDepth += 1
@@ -707,7 +747,7 @@ isDirty = function(eff: Effect): boolean
 				refresh()
 			end
 		end
-		if (depVersions[dep] or 0) ~= seen then
+		if dep.version ~= seen then
 			return true
 		end
 	end
@@ -727,42 +767,35 @@ local function computed<T>(getterOrOptions: ((previous: T?) -> T) | WritableComp
 	end
 
 	local dirty = true
+	-- a ref or reactive table this computed reads has changed, so skip the version check
+	local surelyDirty = false
 	local evaluatedOnce = false
 	local lastFailed = false
 	local value: T
 	local runner: Effect
+	local ownDep = newDep()
 	runner = createEffect(function()
 		value = getter(value)
 	end, {
 		lazy = true,
+		-- push-pull: a change only marks the computed dirty and tells its readers it may have changed;
+		-- the value is recomputed when someone next reads it, or when a reader checks isDirty
 		scheduler = function()
+			if not notifyingFromComputed then
+				surelyDirty = true
+			end
 			if dirty then
 				return
 			end
 			dirty = true
-			local deps = depMap[runner]
-			local dep = if deps then deps[COMPUTED_KEY] else nil
-			if dep then
-				notifyDep(dep, runner, COMPUTED_KEY)
-			end
+			local previous = notifyingFromComputed
+			notifyingFromComputed = true
+			notifyDep(ownDep, runner, COMPUTED_KEY)
+			notifyingFromComputed = previous
 		end,
 	})
 
 	runner.computed = true
-
-	local function bumpComputedDep()
-		local deps = depMap[runner]
-		if not deps then
-			deps = {}
-			depMap[runner] = deps
-		end
-		local dep = deps[COMPUTED_KEY]
-		if not dep then
-			dep = {}
-			deps[COMPUTED_KEY] = dep
-		end
-		bumpDep(dep)
-	end
 
 	local function evaluate()
 		if not runner.active then
@@ -774,7 +807,7 @@ local function computed<T>(getterOrOptions: ((previous: T?) -> T) | WritableComp
 			runner.cleanups = nil
 			runEffectCleanups(cleanups)
 		end
-		clearDeps(runner)
+		markDeps(runner)
 		local depth = #effectStack
 		effectStack[depth + 1] = runner
 		activeEffect = runner
@@ -783,6 +816,7 @@ local function computed<T>(getterOrOptions: ((previous: T?) -> T) | WritableComp
 			value = getter(value)
 			effectStack[depth + 1] = nil
 			activeEffect = effectStack[depth]
+			pruneDeps(runner)
 			return
 		end
 		computedDepth += 1
@@ -792,6 +826,7 @@ local function computed<T>(getterOrOptions: ((previous: T?) -> T) | WritableComp
 			effectStack[i] = nil
 		end
 		activeEffect = effectStack[depth]
+		pruneDeps(runner)
 		if not ok then
 			error(result, 0)
 		end
@@ -802,7 +837,10 @@ local function computed<T>(getterOrOptions: ((previous: T?) -> T) | WritableComp
 		if not dirty then
 			return
 		end
-		if evaluatedOnce and not lastFailed and not isDirty(runner) then
+		local sure = surelyDirty
+		surelyDirty = false
+		-- only a computed it reads has changed, and maybe not to a new value: check before recomputing
+		if evaluatedOnce and not lastFailed and not sure and not isDirty(runner) then
 			dirty = false
 			return
 		end
@@ -813,18 +851,19 @@ local function computed<T>(getterOrOptions: ((previous: T?) -> T) | WritableComp
 		lastFailed = false
 		evaluatedOnce = true
 		dirty = false
+		-- same value, same version, so readers stay clean
 		if first or hasChanged(value, previous) then
-			bumpComputedDep()
+			ownDep.version += 1
 		end
 	end
 
+	ownDep.refresh = refresh
+
 	local function get(): T
 		refresh()
-		if activeEffect then
-			local dep = track(runner, COMPUTED_KEY)
-			if dep then
-				computedRefreshers[dep] = refresh
-			end
+		local current = activeEffect
+		if current then
+			trackDep(ownDep, current, runner, COMPUTED_KEY)
 		end
 		return value
 	end
@@ -1015,6 +1054,8 @@ local function watch<T>(source: WatchSource<T> | { [any]: any }, cb: WatchCallba
 	elseif type(source) == "table" and isMultiSourceList(source :: any) then
 		isMultiSource = true
 		local sources = source :: { unknown }
+		-- a reactive table is still the same table after it changes, so comparing old and new can't
+		-- tell; any trigger counts
 		for _, item in sources do
 			if isReactive(item) then
 				forceTrigger = true
@@ -1106,6 +1147,10 @@ local function watch<T>(source: WatchSource<T> | { [any]: any }, cb: WatchCallba
 			return
 		end
 
+		-- flush, as in Vue (https://vuejs.org/guide/essentials/watchers.html#callback-flush-timing):
+		--   sync  right away, inside the write that triggered it
+		--   post  on the next Heartbeat, after the renders this flush makes
+		--   pre   (default) with the effects, before component updates
 		if flushMode == "sync" then
 			local ok, err = pcall(job :: () -> ...unknown)
 			if not ok then
@@ -1121,6 +1166,7 @@ local function watch<T>(source: WatchSource<T> | { [any]: any }, cb: WatchCallba
 	eff = createEffect(
 		function()
 			currentValue = getter()
+			-- read every nested field (down to deepLevels) so each one becomes a dep
 			if deep then
 				_traverse(currentValue, nil, deepLevels)
 			end
@@ -1397,7 +1443,7 @@ local function triggerListChange(raw: { [any]: any }, first: number, last: numbe
 		local dep = deps[key]
 		if dep then
 			bumpDep(dep)
-			for eff in dep do
+			for eff in dep.subs do
 				if firstKey[eff] == nil then
 					firstKey[eff] = key
 					table.insert(order, eff)
