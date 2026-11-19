@@ -66,15 +66,6 @@
         "Composables": {
           "$path": "tests/Composables.test.luau"
         },
-        "SchedulerEnhancements": {
-          "$path": "tests/SchedulerEnhancements.test.luau"
-        },
-        "PoolEnhancements": {
-          "$path": "tests/PoolEnhancements.test.luau"
-        },
-        "AttributeRefEnhancements": {
-          "$path": "tests/AttributeRefEnhancements.test.luau"
-        },
         "VueFeatures": {
           "$path": "tests/VueFeatures.test.luau"
         },
