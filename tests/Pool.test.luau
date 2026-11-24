@@ -8,6 +8,7 @@ local Pool = require(ReplicatedStorage:WaitForChild("RivueUI"):WaitForChild("run
 local TestSupport = require(game:GetService("ReplicatedStorage"):WaitForChild("TestSupport"))
 local assertEquals = TestSupport.assertEquals
 local assertTrue = TestSupport.assertTrue
+local assertNil = TestSupport.assertNil
 
 local function runTests()
 	print("\n========== POOL TEST SUITE ==========\n")
@@ -114,6 +115,88 @@ local function runTests()
 		assertTrue(reused == label, "Should reuse the pooled instance")
 		assertEquals(reused.TextSize, defaultSize, "Touched prop should be restored to its default")
 		Pool.release(reused)
+	end
+
+	print("Test 9: Clear all children when releasing")
+	do
+		local frame = Pool.acquire("Frame")
+
+		local child1 = Instance.new("TextLabel")
+		child1.Parent = frame
+		local child2 = Instance.new("ImageLabel")
+		child2.Parent = frame
+
+		Pool.release(frame)
+
+		local reacquired = Pool.acquire("Frame")
+
+		if reacquired == frame then
+			assertEquals(#reacquired:GetChildren(), 0, "Released frame should have no children")
+		end
+	end
+
+	print("Test 10: Reset image properties")
+	do
+		local imageLabel = Pool.acquire("ImageLabel") :: ImageLabel
+		imageLabel.Image = "rbxassetid://123456"
+
+		Pool.release(imageLabel)
+
+		local reacquired = Pool.acquire("ImageLabel") :: ImageLabel
+		if reacquired == imageLabel then
+			assertEquals(reacquired.Image, Instance.new("ImageLabel").Image, "Image should be reset to the default")
+		end
+	end
+
+	print("Test 11: Reset GuiObject properties")
+	do
+		local frame = Pool.acquire("Frame") :: Frame
+		frame.LayoutOrder = 99
+		frame.Visible = false
+		frame.Size = UDim2.fromScale(1, 1)
+		frame.Position = UDim2.fromScale(0.5, 0.5)
+
+		Pool.release(frame)
+
+		local reacquired = Pool.acquire("Frame") :: Frame
+		if reacquired == frame then
+			assertEquals(reacquired.LayoutOrder, 0, "LayoutOrder should be 0")
+			assertEquals(reacquired.Visible, true, "Visible should be true")
+			assertEquals(reacquired.Size, Instance.new("Frame").Size, "Size should be reset to the default")
+			assertEquals(reacquired.Position, UDim2.new(0, 0, 0, 0), "Position should be reset")
+		end
+	end
+
+	print("Test 12: Clear all attributes")
+	do
+		local frame = Pool.acquire("Frame")
+		frame:SetAttribute("customAttr1", "value1")
+		frame:SetAttribute("customAttr2", 42)
+		frame:SetAttribute("customAttr3", true)
+
+		Pool.release(frame)
+
+		local reacquired = Pool.acquire("Frame")
+		if reacquired == frame then
+			local attrs = reacquired:GetAttributes()
+			assertNil(next(attrs), "Attributes table should be empty")
+		end
+	end
+
+	print("Test 13: restoreSnapshot() keeps the snapshotted instances usable")
+	do
+		Pool.clear()
+		local frame = Pool.acquire("Frame")
+		Pool.release(frame)
+		Pool.restoreSnapshot(Pool.createSnapshot())
+		assertEquals(Pool.acquire("Frame"), frame, "The restored Frame should be reused, not destroyed")
+
+		Pool.release(frame)
+		local snapshot = Pool.createSnapshot()
+		local inUse = Pool.acquire("Frame")
+		Pool.restoreSnapshot(snapshot)
+		assertEquals(#Pool.store["Frame"], 0, "A Frame acquired after the snapshot shouldn't go back in the pool")
+		Pool.release(inUse)
 	end
 
 	print("\n========== POOL TESTS COMPLETE ==========\n")
