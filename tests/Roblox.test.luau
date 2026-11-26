@@ -9,6 +9,7 @@ local CollectionService = game:GetService("CollectionService")
 local TestSupport = require(game:GetService("ReplicatedStorage"):WaitForChild("TestSupport"))
 local assertEquals = TestSupport.assertEquals
 local assertTrue = TestSupport.assertTrue
+local assertError = TestSupport.assertError
 
 local function runTests()
 	print("\n========== ROBLOX UTILS TEST SUITE ==========\n")
@@ -482,6 +483,139 @@ local function runTests()
 			assertEquals(reachedEnd, 2, "reaching the end again calls onReachEnd again")
 			app:unmount()
 		end
+	end
+
+	print("Test 12: Prevent infinite loops on attribute change")
+	do
+		local instance = Instance.new("Part")
+		instance:SetAttribute("testValue", 10)
+
+		local attrRef = Rivue.attributeRef(instance, "testValue", 0)
+
+		local updateCount = 0
+		Rivue.watch(attrRef, function()
+			updateCount += 1
+		end)
+
+		instance:SetAttribute("testValue", 20)
+		task.wait(0.05)
+		instance:SetAttribute("testValue", 30)
+		task.wait(0.05)
+
+		assertTrue(updateCount < 10, "Update count should be reasonable (not infinite)")
+		assertEquals(attrRef.value, 30, "Ref should sync with attribute")
+
+		instance:Destroy()
+	end
+
+	print("Test 13: Prevent infinite loops on ref change")
+	do
+		local instance = Instance.new("Part")
+		instance:SetAttribute("testValue", 10)
+
+		local attrRef = Rivue.attributeRef(instance, "testValue", 0)
+
+		local attributeChangeCount = 0
+		local conn = instance:GetAttributeChangedSignal("testValue"):Connect(function()
+			attributeChangeCount += 1
+		end)
+
+		attrRef.value = 20
+		task.wait(0.05)
+		attrRef.value = 30
+		task.wait(0.05)
+
+		assertTrue(attributeChangeCount < 10, "Attribute changes should be reasonable (not infinite)")
+		assertEquals(instance:GetAttribute("testValue"), 30, "Attribute should sync with ref")
+
+		conn:Disconnect()
+		instance:Destroy()
+	end
+
+	print("Test 14: Bidirectional sync without loops")
+	do
+		local instance = Instance.new("Part")
+		instance:SetAttribute("counter", 0)
+
+		local attrRef = Rivue.attributeRef(instance, "counter", 0)
+
+		attrRef.value = 5
+		task.wait(0.05)
+		assertEquals(instance:GetAttribute("counter"), 5, "Attribute should sync from ref")
+
+		instance:SetAttribute("counter", 10)
+		task.wait(0.05)
+		assertEquals(attrRef.value, 10, "Ref should sync from attribute")
+
+		attrRef.value = 15
+		task.wait(0.05)
+		assertEquals(instance:GetAttribute("counter"), 15, "Should sync both ways cleanly")
+
+		instance:Destroy()
+	end
+
+	print("Test 15: Handle default values correctly")
+	do
+		local instance = Instance.new("Part")
+
+		local attrRef = Rivue.attributeRef(instance, "newAttr", 42)
+
+		assertEquals(attrRef.value, 42, "Should use default value")
+
+		task.wait(0.05)
+		assertEquals(instance:GetAttribute("newAttr"), 42, "Attribute should be set to default")
+
+		instance:Destroy()
+	end
+
+	print("Test 16: Validate parameters")
+	do
+		assertError(function()
+			Rivue.attributeRef(nil :: any, "attr", 0)
+		end, "Should error on nil instance")
+
+		assertError(function()
+			Rivue.attributeRef(Instance.new("Part"), "", 0)
+		end, "Should error on empty attribute name")
+	end
+
+	print("Test 17: Cleanup connections on component unmount")
+	do
+		local instance = Instance.new("Part")
+		instance:SetAttribute("testValue", 10)
+
+		local cleanedUp = false
+
+		local TestComponent = Rivue.defineComponent({
+			setup = function()
+				local _attrRef = Rivue.attributeRef(instance, "testValue", 0)
+
+				Rivue.onUnmounted(function()
+					cleanedUp = true
+				end)
+
+				return function()
+					return Rivue.h("Frame")
+				end
+			end,
+		})
+
+		local Players = game:GetService("Players")
+		local gui = Instance.new("ScreenGui")
+		-- no local player on a server, so the ScreenGui stays unparented
+		gui.Parent = if Players.LocalPlayer then Players.LocalPlayer:WaitForChild("PlayerGui") else nil
+
+		local app = Rivue.createApp(Rivue.h(TestComponent))
+		app:mount(gui)
+
+		task.wait(0.05)
+
+		app:unmount()
+		task.wait(0.05)
+
+		assertEquals(cleanedUp, true, "Should cleanup on unmount")
+		instance:Destroy()
+		gui:Destroy()
 	end
 
 	print("\n========== ROBLOX UTILS TESTS COMPLETE ==========\n")
