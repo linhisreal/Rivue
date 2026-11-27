@@ -412,6 +412,77 @@ local function runTests()
 		assertEquals(#order, 4, "nothing from the earlier flush runs again")
 	end
 
+	print("Test 25: Nested effect triggering")
+	do
+		local count = RivueUI.ref(0)
+
+		RivueUI.watchEffect(function()
+			local val = count.value
+			if val < 5 then
+				task.defer(function()
+					count.value = val + 1
+				end)
+			end
+		end)
+
+		count.value = 1
+
+		task.wait(0.1)
+
+		assertEquals(count.value, 5, "Should handle nested effects without infinite loop")
+	end
+
+	print("Test 26: Max reentrancy depth protection")
+	do
+		local count = RivueUI.ref(0)
+		local maxReached = false
+
+		-- an effect that keeps changing what it reads has to stop eventually
+		pcall(function()
+			local trigger = RivueUI.ref(0)
+
+			RivueUI.watchEffect(function()
+				local _ = trigger.value
+				if count.value < 200 then
+					count.value += 1
+					trigger.value += 1
+				else
+					maxReached = true
+				end
+			end)
+
+			trigger.value = 1
+			task.wait(0.2)
+		end)
+
+		-- like Vue, an effect writing state it reads doesn't re-trigger itself, so it runs once on
+		-- creation and once for the outside write, then settles down
+		assertTrue(not maxReached and count.value <= 2, "Effect writing its own dependencies doesn't loop")
+		print("  Final count:", count.value, "- Effect executed and terminated properly")
+	end
+
+	print("Test 27: Jobs added during flush are scheduled")
+	do
+		local results: { number } = {}
+		local count = RivueUI.ref(0)
+
+		RivueUI.watchEffect(function()
+			local val = count.value
+			table.insert(results, val)
+
+			if val == 1 then
+				task.defer(function()
+					count.value = 2
+				end)
+			end
+		end)
+
+		count.value = 1
+		task.wait(0.2)
+
+		assertTrue(#results >= 2, "Should process jobs added during flush")
+	end
+
 	print("\n========== SCHEDULER TESTS COMPLETE ==========\n")
 end
 
