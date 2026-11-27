@@ -416,8 +416,6 @@ function __runTest(name, fn)
 			local r = fn({})
 			if type(r) == "function" then
 				r()
-			elseif type(r) == "table" and type(r.runAllTests) == "function" then
-				r.runAllTests()
 			else
 				error("test module returned nothing runnable")
 			end

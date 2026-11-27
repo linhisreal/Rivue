@@ -231,6 +231,4 @@ local function runTests()
 	print("\n========== ALL DEBUG MODULE TESTS PASSED ==========\n")
 end
 
-return {
-	runAllTests = runTests,
-}
+return runTests

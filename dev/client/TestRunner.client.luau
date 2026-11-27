@@ -12,8 +12,6 @@ local function runSuite(module: ModuleScript): SuiteResult
 		local suite = require(module) :: any
 		if type(suite) == "function" then
 			suite()
-		elseif type(suite) == "table" and type(suite.runAllTests) == "function" then
-			suite.runAllTests()
 		else
 			error("suite returned nothing runnable")
 		end

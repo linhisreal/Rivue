@@ -48,8 +48,6 @@ for _, module in modules do
 				local suite = require(module)
 				if type(suite) == "function" then
 					suite()
-				elseif type(suite) == "table" and type(suite.runAllTests) == "function" then
-					suite.runAllTests()
 				else
 					error("suite returned nothing runnable")
 				end
