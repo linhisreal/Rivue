@@ -217,6 +217,38 @@ local function runTests()
 		assertTrue(ok, "Should accept valid payload")
 	end
 
+	print("Test 12: instance location checks")
+	do
+		local folder = Instance.new("Folder")
+		folder.Name = "RemoteInsideTest"
+		folder.Parent = workspace
+		local part = Instance.new("Part")
+		part.Parent = folder
+		local loose = Instance.new("Part")
+
+		local inWorkspace = Remote.schema("BasePart in Workspace")
+		assertTrue(inWorkspace(part), "a part under Workspace passes")
+		assertTrue(not inWorkspace(loose), "a part outside it fails")
+		assertTrue(not inWorkspace(folder), "the class is still checked")
+
+		local inPath = Remote.schema({ target = "BasePart in Workspace.RemoteInsideLater" })
+		assertTrue(not inPath({ target = part }), "a missing path fails")
+		local later = Instance.new("Folder")
+		later.Name = "RemoteInsideLater"
+		later.Parent = workspace
+		part.Parent = later
+		assertTrue(inPath({ target = part }), "the path is looked up when the check runs")
+
+		local inside = Remote.inside(later, "BasePart")
+		assertTrue(inside(part) and not inside(loose) and not inside("x"), "inside() checks type, class and ancestor")
+		assertTrue(Remote.inside(later)(part), "the class is optional")
+		assertTrue(Remote.schema("BasePart? in Workspace")(nil), "optional still allows nil")
+
+		folder:Destroy()
+		later:Destroy()
+		loose:Destroy()
+	end
+
 	runServerTests()
 
 	print("\n========== REMOTE COMMUNICATION TESTS COMPLETE ==========\n")

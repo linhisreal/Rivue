@@ -136,16 +136,118 @@ local function parseRange(spec: string, range: string): (number, number)
 	return min or -math.huge, max or math.huge
 end
 
-local function compileString(spec: string): Validator
-	local name, range = string.match(spec, "^(%S+)%s*(.*)$")
+export type ParsedSpec = { name: string, optional: boolean, min: number, max: number, step: number? }
+
+--- reads "number -10..10 step 0.5?"-style strings; the location part is handled by parseLocation
+local function parseSpec(spec: string): ParsedSpec
+	local name, rest = string.match(spec, "^(%S+)%s*(.*)$")
 	assert(name, `[RivueRemote] Empty schema type`)
 	local optional = string.sub(name, -1) == "?"
 	if optional then
 		name = string.sub(name, 1, -2)
 	end
-	local min, max = parseRange(spec, range or "")
+	local range, stepText = string.match(rest or "", "^(.-)%s*step%s+(%S+)$")
+	local step = if stepText then tonumber(stepText) else nil
+	assert(stepText == nil or (step and step > 0), `[RivueRemote] Bad step in schema '{spec}'`)
+	local min, max = parseRange(spec, if stepText then range or "" else rest or "")
+	assert(step == nil or (min > -math.huge and max < math.huge), `[RivueRemote] A step needs a range in '{spec}'`)
+	return { name = name, optional = optional, min = min, max = max, step = step }
+end
+
+local function inRange(n: number, min: number, max: number): boolean
+	return n >= min and n <= max
+end
+
+--- splits "BasePart in Workspace.Maps" into the type part and the path, which is nil without " in "
+local function parseLocation(spec: string): (string, { string }?)
+	local typePart, path = string.match(spec, "^(.-)%s+in%s+(%S+)$")
+	if not typePart then
+		return spec, nil
+	end
+	return typePart, string.split(path :: string, ".")
+end
+
+local function resolvePath(path: { string }): Instance?
+	local ok, node = pcall(game.GetService, game, path[1])
+	if not ok then
+		return nil
+	end
+	local current: Instance? = node
+	for i = 2, #path do
+		current = if current then current:FindFirstChild(path[i]) else nil
+	end
+	return current
+end
+
+local insideSpecs: { [Validator]: { ancestor: Instance?, path: { string }?, className: string? } } = setmetatable(
+	{},
+	{ __mode = "k" }
+) :: any
+
+--- the ancestor is looked up each time, so places created after the schema still work
+local function instanceTest(className: string?, ancestor: Instance?, path: { string }?): Validator
+	return function(value)
+		if typeof(value) ~= "Instance" then
+			return false
+		end
+		local instance = value :: Instance
+		if className and not instance:IsA(className) then
+			return false
+		end
+		local root = if path then resolvePath(path) else ancestor
+		return root ~= nil and instance:IsDescendantOf(root)
+	end
+end
+
+--- passes Instances inside `ancestor`, and of `className` when one is given
+local function inside(ancestor: Instance, className: string?): Validator
+	local test = instanceTest(className, ancestor, nil)
+	insideSpecs[test] = { ancestor = ancestor, className = className }
+	return test
+end
+
+local function compileString(spec: string): Validator
+	local typePart, path = parseLocation(spec)
+	if path then
+		local className = string.gsub(typePart, "%?$", "")
+		local test = instanceTest(className, nil, path)
+		insideSpecs[test] = { path = path, className = className }
+		if string.sub(typePart, -1) == "?" then
+			return function(value)
+				return value == nil or test(value)
+			end
+		end
+		return test
+	end
+	local parsed = parseSpec(spec)
+	local name, optional, min, max = parsed.name, parsed.optional, parsed.min, parsed.max
 	local test: Validator
-	if name == "any" then
+	if string.find(name, "|", 1, true) then
+		local choices = {}
+		for _, choice in string.split(name, "|") do
+			choices[choice] = true
+		end
+		test = function(value)
+			return type(value) == "string" and choices[value] == true
+		end
+	elseif name == "Vector3" or name == "Vector2" then
+		local hasZ = name == "Vector3"
+		test = function(value)
+			if typeof(value) ~= name then
+				return false
+			end
+			local v = value :: any
+			return inRange(v.X, min, max) and inRange(v.Y, min, max) and (not hasZ or inRange(v.Z, min, max))
+		end
+	elseif name == "CFrame" then
+		test = function(value)
+			if typeof(value) ~= "CFrame" then
+				return false
+			end
+			local p = (value :: CFrame).Position
+			return inRange(p.X, min, max) and inRange(p.Y, min, max) and inRange(p.Z, min, max)
+		end
+	elseif name == "any" then
 		test = function(value)
 			return value ~= nil
 		end
@@ -184,15 +286,32 @@ end
 
 local compile: (spec: any) -> Validator
 
+--- `{ spec }` or `{ spec, max = n }` is a list; anything else is a table of named fields
+local function isListSpec(spec: { [any]: any }): boolean
+	if spec[1] == nil then
+		return false
+	end
+	for key, value in spec do
+		if key ~= 1 and not (key == "max" and type(value) == "number") then
+			return false
+		end
+	end
+	return true
+end
+
 local function compileTable(spec: { [any]: any }): Validator
-	if #spec == 1 and next(spec, 1) == nil then
+	if isListSpec(spec) then
 		local item = compile(spec[1])
+		local maxLength = spec.max or math.huge
 		return function(value)
 			if type(value) ~= "table" then
 				return false
 			end
 			local list = value :: { [unknown]: unknown }
 			local length = #list
+			if length > maxLength then
+				return false
+			end
 			local count = 0
 			for key, entry in list do
 				if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > length or not item(entry) then
@@ -244,5 +363,11 @@ validate.validatePayload = validatePayload
 validate.sizeOf = sizeOf
 validate.checkOutgoing = checkOutgoing
 validate.compile = compile
+validate.inside = inside
+validate.insideSpecs = insideSpecs
+validate.parseLocation = parseLocation
+validate.resolvePath = resolvePath
+validate.parseSpec = parseSpec
+validate.isListSpec = isListSpec
 
 return validate

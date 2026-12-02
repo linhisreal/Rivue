@@ -44,6 +44,7 @@ Remote.state = state.create
 Remote.getState = state.getState
 Remote.onState = state.onState
 Remote.useState = state.useState
+Remote.inside = validate.inside
 
 --- builds a `check` function: `Remote.schema({ id = "string 1..32", amount = "integer 1..99" })`
 function Remote.schema(spec: any): (payload: unknown) -> boolean

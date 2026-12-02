@@ -521,6 +521,63 @@ Vector3 = {
 		return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, VECTOR3_MT)
 	end,
 }
+-- position plus a unit quaternion, enough for packing tests
+CFRAME_MT = {
+	__rbxtype = "CFrame",
+	__index = {
+		ToAxisAngle = function(cf)
+			local x, y, z, w = cf._qx, cf._qy, cf._qz, cf._qw
+			if w < 0 then
+				x, y, z, w = -x, -y, -z, -w
+			end
+			local angle = 2 * math.acos(math.min(1, w))
+			local s = math.sqrt(math.max(0, 1 - w * w))
+			if s < 1e-9 then
+				return Vector3.new(1, 0, 0), 0
+			end
+			return Vector3.new(x / s, y / s, z / s), angle
+		end,
+		GetComponents = function(cf)
+			local x, y, z, w = cf._qx, cf._qy, cf._qz, cf._qw
+			local p = cf.Position
+			return p.X,
+				p.Y,
+				p.Z,
+				1 - 2 * (y * y + z * z),
+				2 * (x * y - z * w),
+				2 * (x * z + y * w),
+				2 * (x * y + z * w),
+				1 - 2 * (x * x + z * z),
+				2 * (y * z - x * w),
+				2 * (x * z - y * w),
+				2 * (y * z + x * w),
+				1 - 2 * (x * x + y * y)
+		end,
+	},
+}
+local function makeCFrame(px, py, pz, qx, qy, qz, qw)
+	local len = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+	return setmetatable({
+		Position = Vector3.new(px, py, pz),
+		_qx = qx / len,
+		_qy = qy / len,
+		_qz = qz / len,
+		_qw = qw / len,
+	}, CFRAME_MT)
+end
+CFrame = {
+	new = function(px, py, pz, qx, qy, qz, qw)
+		if qw == nil then
+			return makeCFrame(px or 0, py or 0, pz or 0, 0, 0, 0, 1)
+		end
+		return makeCFrame(px, py, pz, qx, qy, qz, qw)
+	end,
+	fromAxisAngle = function(axis, angle)
+		local s = math.sin(angle / 2)
+		local len = axis.Magnitude
+		return makeCFrame(0, 0, 0, axis.X / len * s, axis.Y / len * s, axis.Z / len * s, math.cos(angle / 2))
+	end,
+}
 UDIM_MT = {
 	__rbxtype = "UDim",
 	__eq = function(a, b)

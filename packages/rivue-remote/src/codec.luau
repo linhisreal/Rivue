@@ -1,0 +1,871 @@
+--!strict
+--!optimize 2
+-- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
+-- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
+
+local validate = require("./validate")
+
+local codec = {}
+
+const MALFORMED = "malformed"
+const MISSING_INSTANCE = "missing_instance"
+const OUT_OF_RANGE = "out_of_range"
+const INVALID = "invalid"
+const DEFAULT_MAX_LENGTH = 256
+const ROTATION_SCALE = 32767 * math.sqrt(2)
+
+type WriterFields = { buf: buffer, len: number, values: { any }, instances: { any } }
+type ReaderFields = {
+	buf: buffer,
+	at: number,
+	limit: number,
+	values: { any },
+	valueAt: number,
+	instances: { any },
+	instanceAt: number,
+}
+
+local Writer = {}
+Writer.__index = Writer
+local Reader = {}
+Reader.__index = Reader
+
+export type Writer = typeof(setmetatable({} :: WriterFields, Writer))
+export type Reader = typeof(setmetatable({} :: ReaderFields, Reader))
+
+local function ensure(w: Writer, size: number)
+	local needed = w.len + size
+	local capacity = buffer.len(w.buf)
+	if needed <= capacity then
+		return
+	end
+	local grown = buffer.create(math.max(capacity * 2, needed))
+	buffer.copy(grown, 0, w.buf, 0, w.len)
+	w.buf = grown
+end
+
+function Writer.u8(w: Writer, n: number)
+	ensure(w, 1)
+	buffer.writeu8(w.buf, w.len, n)
+	w.len += 1
+end
+
+function Writer.u16(w: Writer, n: number)
+	ensure(w, 2)
+	buffer.writeu16(w.buf, w.len, n)
+	w.len += 2
+end
+
+function Writer.u24(w: Writer, n: number)
+	ensure(w, 3)
+	buffer.writeu16(w.buf, w.len, n % 65536)
+	buffer.writeu8(w.buf, w.len + 2, n // 65536)
+	w.len += 3
+end
+
+function Writer.u32(w: Writer, n: number)
+	ensure(w, 4)
+	buffer.writeu32(w.buf, w.len, n)
+	w.len += 4
+end
+
+function Writer.i16(w: Writer, n: number)
+	ensure(w, 2)
+	buffer.writei16(w.buf, w.len, n)
+	w.len += 2
+end
+
+function Writer.f32(w: Writer, n: number)
+	ensure(w, 4)
+	buffer.writef32(w.buf, w.len, n)
+	w.len += 4
+end
+
+function Writer.f64(w: Writer, n: number)
+	ensure(w, 8)
+	buffer.writef64(w.buf, w.len, n)
+	w.len += 8
+end
+
+function Writer.varint(w: Writer, n: number)
+	while n >= 128 do
+		Writer.u8(w, n % 128 + 128)
+		n //= 128
+	end
+	Writer.u8(w, n)
+end
+
+function Writer.bytes(w: Writer, s: string)
+	ensure(w, #s)
+	buffer.writestring(w.buf, w.len, s)
+	w.len += #s
+end
+
+--- zero-filled room the caller fills in later, returned as its offset
+function Writer.reserve(w: Writer, count: number): number
+	ensure(w, count)
+	local at = w.len
+	buffer.fill(w.buf, at, 0, count)
+	w.len += count
+	return at
+end
+
+--- side arrays can't hold nil or bare Instances, since a missing item cuts off everything after it
+function Writer.valueSlot(w: Writer, value: any)
+	if value == nil then
+		Writer.u8(w, 0)
+	elseif typeof(value) == "Instance" then
+		Writer.u8(w, 2)
+		table.insert(w.values, { value })
+	else
+		Writer.u8(w, 1)
+		table.insert(w.values, value)
+	end
+end
+
+function Writer.instance(w: Writer, instance: Instance)
+	table.insert(w.instances, { instance })
+	Writer.varint(w, #w.instances)
+end
+
+--- an exact-size copy, since remotes send the whole buffer
+function Writer.finish(w: Writer): buffer
+	local out = buffer.create(w.len)
+	buffer.copy(out, 0, w.buf, 0, w.len)
+	return out
+end
+
+function Writer.reset(w: Writer)
+	w.len = 0
+	table.clear(w.values)
+	table.clear(w.instances)
+end
+
+local function newWriter(): Writer
+	return setmetatable({ buf = buffer.create(64), len = 0, values = {}, instances = {} } :: WriterFields, Writer)
+end
+
+local function need(r: Reader, size: number)
+	if r.at + size > r.limit then
+		error(MALFORMED, 0)
+	end
+end
+
+function Reader.u8(r: Reader): number
+	need(r, 1)
+	local n = buffer.readu8(r.buf, r.at)
+	r.at += 1
+	return n
+end
+
+function Reader.u16(r: Reader): number
+	need(r, 2)
+	local n = buffer.readu16(r.buf, r.at)
+	r.at += 2
+	return n
+end
+
+function Reader.u24(r: Reader): number
+	need(r, 3)
+	local n = buffer.readu16(r.buf, r.at) + buffer.readu8(r.buf, r.at + 2) * 65536
+	r.at += 3
+	return n
+end
+
+function Reader.u32(r: Reader): number
+	need(r, 4)
+	local n = buffer.readu32(r.buf, r.at)
+	r.at += 4
+	return n
+end
+
+function Reader.i16(r: Reader): number
+	need(r, 2)
+	local n = buffer.readi16(r.buf, r.at)
+	r.at += 2
+	return n
+end
+
+local function finiteOrMalformed(n: number): number
+	if n ~= n or n == math.huge or n == -math.huge then
+		error(MALFORMED, 0)
+	end
+	return n
+end
+
+function Reader.f32(r: Reader): number
+	need(r, 4)
+	local n = buffer.readf32(r.buf, r.at)
+	r.at += 4
+	return finiteOrMalformed(n)
+end
+
+function Reader.f64(r: Reader): number
+	need(r, 8)
+	local n = buffer.readf64(r.buf, r.at)
+	r.at += 8
+	return finiteOrMalformed(n)
+end
+
+function Reader.varint(r: Reader): number
+	local result, scale = 0, 1
+	for _ = 1, 5 do
+		local byte = Reader.u8(r)
+		result += (byte % 128) * scale
+		if byte < 128 then
+			return result
+		end
+		scale *= 128
+	end
+	error(MALFORMED, 0)
+end
+
+function Reader.string(r: Reader, length: number): string
+	need(r, length)
+	local s = buffer.readstring(r.buf, r.at, length)
+	r.at += length
+	return s
+end
+
+function Reader.nextValue(r: Reader): any
+	r.valueAt += 1
+	if r.valueAt > #r.values then
+		error(MALFORMED, 0)
+	end
+	return r.values[r.valueAt]
+end
+
+function Reader.valueSlot(r: Reader): any
+	local tag = Reader.u8(r)
+	if tag == 0 then
+		return nil
+	elseif tag == 1 then
+		return Reader.nextValue(r)
+	elseif tag == 2 then
+		local wrapped = Reader.nextValue(r)
+		if type(wrapped) ~= "table" then
+			error(MALFORMED, 0)
+		end
+		return wrapped[1]
+	end
+	error(MALFORMED, 0)
+end
+
+--- an Instance that didn't replicate to this side comes back as nil
+function Reader.instance(r: Reader): Instance?
+	local index = Reader.varint(r)
+	local wrapped = r.instances[index]
+	if type(wrapped) ~= "table" then
+		error(MALFORMED, 0)
+	end
+	local instance = wrapped[1]
+	if instance ~= nil and typeof(instance) ~= "Instance" then
+		error(MALFORMED, 0)
+	end
+	return instance
+end
+
+function Reader.done(r: Reader): boolean
+	return r.at >= r.limit
+end
+
+local function newReader(buf: buffer, values: { any }?, instances: { any }?, at: number?, limit: number?): Reader
+	return setmetatable(
+		{
+			buf = buf,
+			at = at or 0,
+			limit = limit or buffer.len(buf),
+			values = values or {},
+			valueAt = 0,
+			instances = instances or {},
+			instanceAt = 0,
+		} :: ReaderFields,
+		Reader
+	)
+end
+
+type PackScope = { w: Writer, flagAt: number, bit: number }
+type UnpackScope = { r: Reader, flagAt: number, bit: number }
+
+type Node = {
+	bits: number,
+	isInstance: boolean?,
+	pack: (scope: PackScope, value: any) -> string?,
+	unpack: (scope: UnpackScope) -> any,
+}
+
+local function setBits(scope: PackScope, value: number, count: number)
+	for _ = 1, count do
+		if value % 2 == 1 then
+			local at = scope.flagAt + scope.bit // 8
+			buffer.writeu8(scope.w.buf, at, bit32.bor(buffer.readu8(scope.w.buf, at), bit32.lshift(1, scope.bit % 8)))
+		end
+		value //= 2
+		scope.bit += 1
+	end
+end
+
+local function getBits(scope: UnpackScope, count: number): number
+	local value = 0
+	for i = 0, count - 1 do
+		local byte = buffer.readu8(scope.r.buf, scope.flagAt + scope.bit // 8)
+		if bit32.extract(byte, scope.bit % 8) == 1 then
+			value += 2 ^ i
+		end
+		scope.bit += 1
+	end
+	return value
+end
+
+local function bytesFor(largest: number): number?
+	if largest <= 0xFF then
+		return 1
+	elseif largest <= 0xFFFF then
+		return 2
+	elseif largest <= 0xFFFFFF then
+		return 3
+	elseif largest <= 0xFFFFFFFF then
+		return 4
+	end
+	return nil
+end
+
+local writers: { (Writer, number) -> () } = { Writer.u8, Writer.u16, Writer.u24, Writer.u32 }
+local readers: { (Reader) -> number } = { Reader.u8, Reader.u16, Reader.u24, Reader.u32 }
+
+local function isFiniteNumber(value: any): boolean
+	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+local function integerNode(min: number, max: number): Node
+	local width = if min > -math.huge and max < math.huge then bytesFor(max - min) else nil
+	local write = if width then writers[width] else nil
+	local read = if width then readers[width] else nil
+	return {
+		bits = 0,
+		pack = function(scope, value)
+			if type(value) ~= "number" then
+				return INVALID
+			elseif not isFiniteNumber(value) or value % 1 ~= 0 or value < min or value > max then
+				return OUT_OF_RANGE
+			end
+			if write then
+				write(scope.w, value - min)
+			else
+				Writer.f64(scope.w, value)
+			end
+			return nil
+		end,
+		unpack = function(scope)
+			local value = if read then read(scope.r) + min else Reader.f64(scope.r)
+			if value % 1 ~= 0 or value < min or value > max then
+				error(MALFORMED, 0)
+			end
+			return value
+		end,
+	}
+end
+
+--- with a step the value is stored as the nearest step, so it comes back within half a step
+local function numberNode(min: number, max: number, step: number?): Node
+	local steps = if step then math.ceil((max - min) / step - 1e-9) else nil
+	local width = if steps then bytesFor(steps) else nil
+	local write = if width then writers[width] else nil
+	local read = if width then readers[width] else nil
+	return {
+		bits = 0,
+		pack = function(scope, value)
+			if type(value) ~= "number" then
+				return INVALID
+			elseif not isFiniteNumber(value) or value < min or value > max then
+				return OUT_OF_RANGE
+			end
+			if write and step then
+				write(scope.w, math.min(math.round((value - min) / step), steps :: number))
+			else
+				Writer.f64(scope.w, value)
+			end
+			return nil
+		end,
+		unpack = function(scope)
+			if read and step then
+				local index = read(scope.r)
+				if index > (steps :: number) then
+					error(MALFORMED, 0)
+				end
+				return math.clamp(min + index * step, min, max)
+			end
+			local value = Reader.f64(scope.r)
+			if value < min or value > max then
+				error(MALFORMED, 0)
+			end
+			return value
+		end,
+	}
+end
+
+--- one axis of a vector or position: quantized with a step, otherwise a float32 like Roblox keeps
+local function axisNode(min: number, max: number, step: number?): Node
+	if step then
+		return numberNode(min, max, step)
+	end
+	return {
+		bits = 0,
+		pack = function(scope, value)
+			if not isFiniteNumber(value) or value < min or value > max then
+				return OUT_OF_RANGE
+			end
+			Writer.f32(scope.w, value)
+			return nil
+		end,
+		unpack = function(scope)
+			local value = Reader.f32(scope.r)
+			if value < min or value > max then
+				error(MALFORMED, 0)
+			end
+			return value
+		end,
+	}
+end
+
+local booleanNode: Node = {
+	bits = 1,
+	pack = function(scope, value)
+		if type(value) ~= "boolean" then
+			return INVALID
+		end
+		setBits(scope, if value then 1 else 0, 1)
+		return nil
+	end,
+	unpack = function(scope)
+		return getBits(scope, 1) == 1
+	end,
+}
+
+local function stringNode(min: number, max: number): Node
+	local longest = math.min(max, 0xFFFF)
+	local shortest = math.max(min, 0)
+	local wide = longest > 0xFF
+	return {
+		bits = 0,
+		pack = function(scope, value)
+			if type(value) ~= "string" then
+				return INVALID
+			elseif #value < shortest or #value > longest then
+				return OUT_OF_RANGE
+			end
+			if wide then
+				Writer.u16(scope.w, #value)
+			else
+				Writer.u8(scope.w, #value)
+			end
+			Writer.bytes(scope.w, value)
+			return nil
+		end,
+		unpack = function(scope)
+			local length = if wide then Reader.u16(scope.r) else Reader.u8(scope.r)
+			if length < shortest or length > longest then
+				error(MALFORMED, 0)
+			end
+			return Reader.string(scope.r, length)
+		end,
+	}
+end
+
+local function choiceNode(spec: string, list: { string }): Node
+	assert(#list <= 255, `[RivueRemote] At most 255 choices in '{spec}'`)
+	local indexOf = {}
+	for i, choice in list do
+		indexOf[choice] = i
+	end
+	return {
+		bits = 0,
+		pack = function(scope, value)
+			if type(value) ~= "string" then
+				return INVALID
+			end
+			local index = indexOf[value]
+			if not index then
+				return OUT_OF_RANGE
+			end
+			Writer.u8(scope.w, index)
+			return nil
+		end,
+		unpack = function(scope)
+			return list[Reader.u8(scope.r)] or error(MALFORMED, 0)
+		end,
+	}
+end
+
+local function vectorNode(kind: string, axis: Node): Node
+	local hasZ = kind == "Vector3"
+	return {
+		bits = 0,
+		pack = function(scope, value)
+			if typeof(value) ~= kind then
+				return INVALID
+			end
+			return axis.pack(scope, value.X)
+				or axis.pack(scope, value.Y)
+				or (if hasZ then axis.pack(scope, value.Z) else nil)
+		end,
+		unpack = function(scope)
+			local x, y = axis.unpack(scope), axis.unpack(scope)
+			if hasZ then
+				return Vector3.new(x, y, axis.unpack(scope))
+			end
+			return Vector2.new(x, y)
+		end,
+	}
+end
+
+--- the rotation is a quaternion with its largest part left out and rebuilt, the "smallest three" trick
+local function cframeNode(axis: Node): Node
+	return {
+		bits = 2,
+		pack = function(scope, value)
+			if typeof(value) ~= "CFrame" then
+				return INVALID
+			end
+			local cf = value :: CFrame
+			local p = cf.Position
+			local err = axis.pack(scope, p.X) or axis.pack(scope, p.Y) or axis.pack(scope, p.Z)
+			if err then
+				return err
+			end
+			local rotationAxis, angle = cf:ToAxisAngle()
+			local s = math.sin(angle / 2)
+			local x, y, z, w = rotationAxis.X * s, rotationAxis.Y * s, rotationAxis.Z * s, math.cos(angle / 2)
+			if not (isFiniteNumber(x) and isFiniteNumber(y) and isFiniteNumber(z) and isFiniteNumber(w)) then
+				return OUT_OF_RANGE
+			end
+			local largest, a, b, c, sign = 0, y, z, w, x
+			local ax, ay, az, aw = math.abs(x), math.abs(y), math.abs(z), math.abs(w)
+			if ay > ax and ay >= az and ay >= aw then
+				largest, a, b, c, sign = 1, x, z, w, y
+			elseif az > ax and az > ay and az >= aw then
+				largest, a, b, c, sign = 2, x, y, w, z
+			elseif aw > ax and aw > ay and aw > az then
+				largest, a, b, c, sign = 3, x, y, z, w
+			end
+			local scale = if sign < 0 then -ROTATION_SCALE else ROTATION_SCALE
+			Writer.i16(scope.w, math.round(a * scale))
+			Writer.i16(scope.w, math.round(b * scale))
+			Writer.i16(scope.w, math.round(c * scale))
+			setBits(scope, largest, 2)
+			return nil
+		end,
+		unpack = function(scope)
+			local px, py, pz = axis.unpack(scope), axis.unpack(scope), axis.unpack(scope)
+			local a = Reader.i16(scope.r) / ROTATION_SCALE
+			local b = Reader.i16(scope.r) / ROTATION_SCALE
+			local c = Reader.i16(scope.r) / ROTATION_SCALE
+			local rest = math.sqrt(math.max(0, 1 - a * a - b * b - c * c))
+			local largest = getBits(scope, 2)
+			if largest == 0 then
+				return CFrame.new(px, py, pz, rest, a, b, c)
+			elseif largest == 1 then
+				return CFrame.new(px, py, pz, a, rest, b, c)
+			elseif largest == 2 then
+				return CFrame.new(px, py, pz, a, b, rest, c)
+			end
+			return CFrame.new(px, py, pz, a, b, c, rest)
+		end,
+	}
+end
+
+local function instanceNode(className: string, check: ((unknown) -> boolean)?, optional: boolean): Node
+	return {
+		bits = 0,
+		isInstance = true,
+		pack = function(scope, value)
+			if typeof(value) ~= "Instance" or not (value :: Instance):IsA(className) then
+				return INVALID
+			elseif check and not check(value) then
+				return INVALID
+			end
+			Writer.instance(scope.w, value)
+			return nil
+		end,
+		unpack = function(scope)
+			local instance = Reader.instance(scope.r)
+			if instance == nil and not optional then
+				error(MISSING_INSTANCE, 0)
+			end
+			return instance
+		end,
+	}
+end
+
+--- values with no compact form travel in the side array as they are
+local function slotNode(check: ((unknown) -> boolean)?): Node
+	return {
+		bits = 0,
+		pack = function(scope, value)
+			if check and not check(value) then
+				return INVALID
+			end
+			Writer.valueSlot(scope.w, value)
+			return nil
+		end,
+		unpack = function(scope)
+			return Reader.valueSlot(scope.r)
+		end,
+	}
+end
+
+local function optionalNode(inner: Node): Node
+	return {
+		bits = 1 + inner.bits,
+		pack = function(scope, value)
+			setBits(scope, if value == nil then 0 else 1, 1)
+			return if value == nil then nil else inner.pack(scope, value)
+		end,
+		unpack = function(scope)
+			return if getBits(scope, 1) == 1 then inner.unpack(scope) else nil
+		end,
+	}
+end
+
+local function structNode(fields: { [string]: Node }): Node
+	local keys = {}
+	local bits = 0
+	for key, node in fields do
+		table.insert(keys, key)
+		bits += node.bits
+	end
+	table.sort(keys)
+	return {
+		bits = bits,
+		pack = function(scope, value)
+			if type(value) ~= "table" then
+				return INVALID
+			end
+			for key in value do
+				if type(key) ~= "string" or fields[key] == nil then
+					return INVALID
+				end
+			end
+			for _, key in keys do
+				local err = fields[key].pack(scope, value[key])
+				if err then
+					return err
+				end
+			end
+			return nil
+		end,
+		unpack = function(scope)
+			local out = {}
+			for _, key in keys do
+				out[key] = fields[key].unpack(scope)
+			end
+			return out
+		end,
+	}
+end
+
+--- a node with its own flag bytes, so lists can repeat it
+local function scoped(node: Node): Node
+	local flagBytes = math.ceil(node.bits / 8)
+	return {
+		bits = 0,
+		pack = function(scope, value)
+			local inner = { w = scope.w, flagAt = Writer.reserve(scope.w, flagBytes), bit = 0 }
+			return node.pack(inner, value)
+		end,
+		unpack = function(scope)
+			need(scope.r, flagBytes)
+			local inner = { r = scope.r, flagAt = scope.r.at, bit = 0 }
+			scope.r.at += flagBytes
+			return node.unpack(inner)
+		end,
+	}
+end
+
+local function listNode(item: Node, maxLength: number): Node
+	local each = scoped(item)
+	return {
+		bits = 0,
+		pack = function(scope, value)
+			if type(value) ~= "table" then
+				return INVALID
+			end
+			local length = #value
+			if length > maxLength then
+				return OUT_OF_RANGE
+			end
+			local count = 0
+			for _ in value do
+				count += 1
+			end
+			if count ~= length then
+				return INVALID
+			end
+			Writer.varint(scope.w, length)
+			for _, entry in value do
+				local err = each.pack(scope, entry)
+				if err then
+					return err
+				end
+			end
+			return nil
+		end,
+		unpack = function(scope)
+			local length = Reader.varint(scope.r)
+			if length > maxLength then
+				error(MALFORMED, 0)
+			end
+			local out = table.create(length)
+			for i = 1, length do
+				out[i] = each.unpack(scope)
+			end
+			return out
+		end,
+	}
+end
+
+local compileNode: (spec: any) -> Node
+
+local function compileStringNode(spec: string): Node
+	local typePart, path = validate.parseLocation(spec)
+	if path then
+		local optional = string.sub(typePart, -1) == "?"
+		local className = if optional then string.sub(typePart, 1, -2) else typePart
+		local node = instanceNode(className, validate.compile(`{className} in {table.concat(path, ".")}`), optional)
+		return if optional then optionalNode(node) else node
+	end
+	local parsed = validate.parseSpec(spec)
+	local name, min, max, step = parsed.name, parsed.min, parsed.max, parsed.step
+	local node: Node
+	if string.find(name, "|", 1, true) then
+		node = choiceNode(spec, string.split(name, "|"))
+	elseif name == "integer" then
+		node = integerNode(min, max)
+	elseif name == "number" then
+		node = numberNode(min, max, step)
+	elseif name == "boolean" then
+		node = booleanNode
+	elseif name == "string" then
+		node = stringNode(min, max)
+	elseif name == "Vector3" or name == "Vector2" then
+		node = vectorNode(name, axisNode(min, max, step))
+	elseif name == "CFrame" then
+		node = cframeNode(axisNode(min, max, step))
+	elseif name == "any" then
+		node = slotNode(function(value)
+			return value ~= nil
+		end)
+	elseif name == "Instance" or not validate.SAFE_DATATYPES[name] then
+		node = instanceNode(name, nil, parsed.optional)
+	else
+		node = slotNode(function(value)
+			return typeof(value) == name
+		end)
+	end
+	return if parsed.optional then optionalNode(node) else node
+end
+
+compileNode = function(spec: any): Node
+	local kind = type(spec)
+	if kind == "string" then
+		return compileStringNode(spec)
+	elseif kind == "function" then
+		local inside = validate.insideSpecs[spec]
+		if inside then
+			return instanceNode(inside.className or "Instance", spec, false)
+		end
+		return slotNode(spec)
+	elseif kind == "table" then
+		if validate.isListSpec(spec) then
+			return listNode(compileNode(spec[1]), spec.max or DEFAULT_MAX_LENGTH)
+		end
+		local fields = {}
+		for key, fieldSpec in spec do
+			assert(type(key) == "string", "[RivueRemote] Schema tables are either { spec } or string keys")
+			fields[key] = compileNode(fieldSpec)
+		end
+		return structNode(fields)
+	end
+	error(`[RivueRemote] Schemas are made of strings, tables and functions, got {kind}`)
+end
+
+local function canonical(spec: any): string
+	local kind = type(spec)
+	if kind == "string" then
+		return (string.gsub(string.gsub(spec, "%s+", " "), "^ ?(.-) ?$", "%1"))
+	elseif kind == "function" then
+		local inside = validate.insideSpecs[spec]
+		if not inside then
+			return "fn"
+		end
+		local where = if inside.path
+			then table.concat(inside.path, ".")
+			else (inside.ancestor :: Instance):GetFullName()
+		return `inside({where},{inside.className or ""})`
+	elseif validate.isListSpec(spec) then
+		return `[{canonical(spec[1])};{spec.max or ""}]`
+	end
+	local keys = {}
+	for key in spec do
+		table.insert(keys, key)
+	end
+	table.sort(keys)
+	local parts = {}
+	for _, key in keys do
+		table.insert(parts, `{key}={canonical(spec[key])}`)
+	end
+	return `\{{table.concat(parts, ",")}}`
+end
+
+--- FNV-1a over the spec written out in one fixed form, so both sides agree on what a schema means
+local function hash(spec: any): number
+	local h = 2166136261
+	local text = canonical(spec)
+	for i = 1, #text do
+		h = bit32.bxor(h, string.byte(text, i))
+		h = (bit32.lshift(h, 24) + h * 403) % 4294967296
+	end
+	return h
+end
+
+export type Codec = {
+	hash: number,
+	check: (value: unknown) -> boolean,
+	pack: (w: Writer, value: any) -> string?,
+	unpack: (r: Reader) -> any,
+}
+
+--- a failed pack leaves the writer as it was, so a refused value never reaches the wire
+local function compile(spec: any): Codec
+	local root = scoped(compileNode(spec))
+	return {
+		hash = hash(spec),
+		check = validate.compile(spec),
+		pack = function(w, value)
+			local len, valueCount, instanceCount = w.len, #w.values, #w.instances
+			local err = root.pack({ w = w, flagAt = 0, bit = 0 }, value)
+			if err then
+				w.len = len
+				for i = #w.values, valueCount + 1, -1 do
+					w.values[i] = nil
+				end
+				for i = #w.instances, instanceCount + 1, -1 do
+					w.instances[i] = nil
+				end
+			end
+			return err
+		end,
+		unpack = function(r)
+			return root.unpack({ r = r, flagAt = 0, bit = 0 })
+		end,
+	}
+end
+
+codec.writer = newWriter
+codec.reader = newReader
+codec.compile = compile
+codec.hash = hash
+codec.MALFORMED = MALFORMED
+codec.MISSING_INSTANCE = MISSING_INSTANCE
+
+return codec
