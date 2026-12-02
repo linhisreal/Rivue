@@ -14,7 +14,6 @@ local codec = require("./codec")
 local devtools = context.devtools
 local stopWithScope = context.stopWithScope
 local settings = context.settings
-local STATE_EVENT = context.STATE_EVENT
 local MAX_ACTION_LENGTH = context.MAX_ACTION_LENGTH
 local validatePayload = validate.validatePayload
 local checkOutgoing = validate.checkOutgoing
@@ -48,6 +47,9 @@ const KIND_TYPED_EVENT = 1
 const KIND_EVENT = 2
 const KIND_REQUEST = 3
 const KIND_RESPONSE = 4
+const KIND_STATE_FULL = 5
+const KIND_STATE_DELTA = 6
+const KIND_STATE_REMOVED = 7
 const KIND_MARKER = 8
 const KIND_NAMED_EVENT = 9
 const FLAG_BROADCAST = 1
@@ -376,7 +378,7 @@ local nextRequestId = 0
 local eventsConnected = false
 
 local function dispatch(name: unknown, payload: unknown)
-	if name ~= STATE_EVENT and type(name) == "string" then
+	if type(name) == "string" then
 		local tools = devtools()
 		if tools then
 			tools.event("event", name, `{sizeOf(payload)} B`)
@@ -395,6 +397,8 @@ type InboundBatch = { reader: Reader, frame: number, broadcast: boolean, applied
 local inbound: { InboundBatch } = {}
 local applyEntries: (batch: InboundBatch, limit: number) -> boolean
 local waitingOnId: number? = nil
+local stateHandler: ((kind: number, name: string, version: number, base: number, value: unknown) -> ())? = nil
+local dropNextState: { [string]: true } = {}
 local holdTimer: thread? = nil
 local warnedIds: { [number]: true } = {}
 local warnedSkips: { [string]: true } = {}
@@ -453,6 +457,28 @@ local function applyEntry(batch: InboundBatch, r: Reader): boolean
 			warnSkipped(known.name, skipped)
 		else
 			dispatch(known.name, value)
+		end
+	elseif kind == KIND_STATE_FULL or kind == KIND_STATE_DELTA or kind == KIND_STATE_REMOVED then
+		local id = r:varint()
+		local known = knownNames[id]
+		if not known then
+			waitingOnId = id
+			return false
+		end
+		local version, base, value = 0, 0, nil
+		if kind == KIND_STATE_FULL then
+			version = r:varint()
+			value = r:valueSlot()
+		elseif kind == KIND_STATE_DELTA then
+			version = r:varint()
+			base = r:varint()
+			value = r:nextValue()
+		end
+		local handler = stateHandler
+		if dropNextState[known.name] then
+			dropNextState[known.name] = nil
+		elseif handler then
+			handler(kind, known.name, version, base, value)
 		end
 	elseif kind == KIND_EVENT then
 		local id = r:varint()
@@ -638,6 +664,12 @@ local function fire(actionName: string, payload: unknown): string?
 	return nil
 end
 
+--- the state module reads state entries through this, in the same order as everything else
+local function onStateEntry(handler: (kind: number, name: string, version: number, base: number, value: unknown) -> ())
+	stateHandler = handler
+	connectEvents()
+end
+
 local function on(name: string, fn: (payload: any) -> ()): Connection
 	connectEvents()
 	return subscribe(listeners, name, fn)
@@ -785,6 +817,22 @@ end
 
 local function enqueue(player: Player, name: string, payload: unknown): string?
 	return writeEvent(outboxFor(player), name, payload)
+end
+
+--- a nil player means everyone, through this frame's broadcast batch
+local function queueState(player: Player?, kind: number, name: string, version: number, base: number, value: unknown)
+	local id = nameId(name, 0)
+	local w = if player then outboxFor(player) else broadcastEntry()
+	w:u8(kind)
+	w:varint(id)
+	if kind == KIND_STATE_FULL then
+		w:varint(version)
+		w:valueSlot(value)
+	elseif kind == KIND_STATE_DELTA then
+		w:varint(version)
+		w:varint(base)
+		table.insert(w.values, value)
+	end
 end
 
 local function queueResponse(player: Player, reqId: number, ok: boolean, value: unknown)
@@ -963,6 +1011,8 @@ wire.sendAll = sendAll
 wire.flush = flush
 wire.enqueue = enqueue
 wire.queueResponse = queueResponse
+wire.queueState = queueState
+wire.onStateEntry = onStateEntry
 wire.subscribe = subscribe
 wire.addWithRemover = addWithRemover
 wire.listenRequests = listenRequests
@@ -982,6 +1032,9 @@ wire._setClientHashForTest = function(name: string, hash: number)
 			codecs[name] = changed
 		end
 	end
+end
+wire._dropNextForTest = function(stateName: string)
+	dropNextState[stateName] = true
 end
 wire._poolForTest = function(): { Writer }
 	return pool

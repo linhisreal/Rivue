@@ -76,7 +76,6 @@ local function configure(config: Config)
 end
 
 const STATE_SYNC = "__rivueStateSync"
-const STATE_EVENT = "__rivueState"
 
 local function devtools(): any
 	local found = findRivue()
@@ -115,7 +114,6 @@ context.MAX_ACTION_LENGTH = MAX_ACTION_LENGTH
 context.settings = settings
 context.configure = configure
 context.STATE_SYNC = STATE_SYNC
-context.STATE_EVENT = STATE_EVENT
 context.devtools = devtools
 context.describe = describe
 context._setRivueForTest = setRivueForTest

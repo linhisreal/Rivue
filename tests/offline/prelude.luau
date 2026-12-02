@@ -13,11 +13,12 @@
 local now = 0
 local deferred = {}
 -- Roblox errors when deferred threads keep deferring more than 80 levels deep
+-- (https://create.roblox.com/docs/scripting/events/deferred)
 local deferDepth = 0
 local timers = {}
 -- like SignalBehavior.Deferred, the only mode Roblox has now: handlers are queued and run at the
--- next resumption point, each in its own thread, and frame events pass immediate since they're
--- the resumption points themselves
+-- next resumption point, each in its own thread
+-- frame events stay immediate, since they're the resumption points themselves
 local function makeSignal(immediate: boolean?)
 	local sig = { _conns = {} }
 	function sig:Connect(fn)
@@ -925,8 +926,9 @@ function Instance.new(className, parent)
 			signals.OnServerEvent:Fire(services.Players.LocalPlayer, copyArgs(...))
 		end
 	end
-	function methods:FireClient(_, ...)
-		if signals.OnClientEvent then
+	-- only the local player is a real client here, so fires to other players go nowhere
+	function methods:FireClient(target, ...)
+		if signals.OnClientEvent and (target == nil or target == services.Players.LocalPlayer) then
 			signals.OnClientEvent:Fire(copyArgs(...))
 		end
 	end
