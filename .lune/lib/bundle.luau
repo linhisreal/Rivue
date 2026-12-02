@@ -61,7 +61,18 @@ local function bundle(suites: { Suite }): string
 	-- the plugin requires its own copy of Rivue sitting next to it
 	table.insert(out, "devtoolsFolder._children.RivueUI = rivueScript")
 	defineModule(out, "nil", "RivueUI", fs.readFile("packages/rivue-ui/src/init.luau"))
-	defineModule(out, "ReplicatedStorage", "RivueRemote", fs.readFile("packages/rivue-remote/src/init.luau"))
+	local remote = "packages/rivue-remote/src"
+	defineModule(out, "ReplicatedStorage", "RivueRemote", fs.readFile(`{remote}/init.luau`))
+	for _, file in luauFiles(remote) do
+		if file ~= "init.luau" then
+			defineModule(
+				out,
+				"ReplicatedStorage._children.RivueRemote",
+				moduleName(file),
+				fs.readFile(`{remote}/{file}`)
+			)
+		end
+	end
 	defineModule(out, "ReplicatedStorage", "RivueRouter", fs.readFile("packages/rivue-router/src/init.luau"))
 	defineModule(out, "ReplicatedStorage", "TestSupport", fs.readFile("tests/support/TestSupport.luau"))
 
