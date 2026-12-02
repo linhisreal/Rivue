@@ -51,6 +51,24 @@ function TestSupport.assertNoError(fn: () -> (), message: string?)
 	pass(message)
 end
 
+--- offline only: runs fn as the server, so both sides of Remote can run in one VM
+function TestSupport.asServer(fn: () -> ())
+	local RunService = game:GetService("RunService") :: any
+	RunService.IsServer = function()
+		return true
+	end
+	RunService.IsClient = function()
+		return false
+	end
+	fn()
+	RunService.IsServer = function()
+		return false
+	end
+	RunService.IsClient = function()
+		return true
+	end
+end
+
 --- the first descendant with that name, or nil
 function TestSupport.find(root: Instance, name: string): any
 	for _, child in root:GetDescendants() do

@@ -714,6 +714,41 @@ local COMMON_EVENTS = {
 	"SelectionLost",
 	"AttributeChanged",
 }
+-- remotes serialize when fired: tables are copied, arrays stop at the first nil, buffers are copied
+local function copyArg(value)
+	local kind = typeof(value)
+	if kind == "buffer" then
+		local copy = buffer.create(buffer.len(value))
+		buffer.copy(copy, 0, value)
+		return copy
+	elseif kind ~= "table" then
+		return value
+	end
+	local copy = {}
+	if value[1] ~= nil then
+		local i = 1
+		while value[i] ~= nil do
+			copy[i] = copyArg(value[i])
+			i += 1
+		end
+	else
+		for k, v in value do
+			if type(k) == "string" then
+				copy[k] = copyArg(v)
+			end
+		end
+	end
+	return copy
+end
+
+local function copyArgs(...)
+	local args = table.pack(...)
+	for i = 1, args.n do
+		args[i] = copyArg(args[i])
+	end
+	return table.unpack(args, 1, args.n)
+end
+
 local instanceCount = 0
 Instance = {}
 function Instance.new(className, parent)
@@ -830,17 +865,17 @@ function Instance.new(className, parent)
 	end
 	function methods:FireServer(...)
 		if signals.OnServerEvent then
-			signals.OnServerEvent:Fire(services.Players.LocalPlayer, ...)
+			signals.OnServerEvent:Fire(services.Players.LocalPlayer, copyArgs(...))
 		end
 	end
 	function methods:FireClient(_, ...)
 		if signals.OnClientEvent then
-			signals.OnClientEvent:Fire(...)
+			signals.OnClientEvent:Fire(copyArgs(...))
 		end
 	end
 	function methods:FireAllClients(...)
 		if signals.OnClientEvent then
-			signals.OnClientEvent:Fire(...)
+			signals.OnClientEvent:Fire(copyArgs(...))
 		end
 	end
 	function methods:Fire(...)

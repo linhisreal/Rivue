@@ -13,22 +13,7 @@ local DEFAULT_REPLIES = 30
 local TestSupport = require(game:GetService("ReplicatedStorage"):WaitForChild("TestSupport"))
 local assertEquals = TestSupport.assertEquals
 local assertTrue = TestSupport.assertTrue
-
-local function asServer(fn: () -> ())
-	RunService.IsServer = function()
-		return true
-	end
-	RunService.IsClient = function()
-		return false
-	end
-	fn()
-	RunService.IsServer = function()
-		return false
-	end
-	RunService.IsClient = function()
-		return true
-	end
-end
+local asServer = TestSupport.asServer
 
 local function settleThisFrame()
 	task.defer(coroutine.running())
@@ -806,6 +791,27 @@ local function runTests()
 		call("doesNotExist", {})
 		task.wait()
 		assertEquals(#reports, 0, "onSuspicious returns a remover")
+	end
+
+	print("Test: fires copy their arguments like the real engine")
+	do
+		local event = Instance.new("RemoteEvent")
+		local got: any, gotBuf: any = nil, nil
+		event.OnClientEvent:Connect(function(value, buf)
+			got, gotBuf = value, buf
+		end)
+		local sent = { 1, nil, 3, name = "x" } :: any
+		local buf = buffer.create(2)
+		buffer.writeu8(buf, 0, 7)
+		event:FireClient(nil :: any, sent, buf)
+		sent[1] = 99
+		buffer.writeu8(buf, 0, 9)
+		task.wait()
+		assertTrue(got ~= sent and gotBuf ~= buf, "the listener gets copies")
+		assertEquals(got[1], 1, "taken when fired, not when delivered")
+		assertEquals(got[3], nil, "arrays stop at the first nil")
+		assertEquals(got.name, nil, "and an array's string keys are dropped")
+		assertEquals(buffer.readu8(gotBuf, 0), 7, "buffers are copied too")
 	end
 
 	print("\n========== REMOTE SERVER TESTS COMPLETE ==========\n")
