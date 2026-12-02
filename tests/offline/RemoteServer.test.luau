@@ -14,6 +14,65 @@ local TestSupport = require(game:GetService("ReplicatedStorage"):WaitForChild("T
 local assertEquals = TestSupport.assertEquals
 local assertTrue = TestSupport.assertTrue
 local asServer = TestSupport.asServer
+local codec = require(ReplicatedStorage:WaitForChild("RivueRemote"):WaitForChild("codec")) :: any
+
+--- a client batch written by hand, the way an exploiter could send one
+local function rawBatch(entries: { { action: string, id: number?, payload: any } }): (buffer, { any })
+	local w = codec.writer()
+	w:reserve(3)
+	for _, entry in entries do
+		w:u8(3)
+		w:varint(0)
+		table.insert(w.values, entry.action)
+		w:varint(entry.id or 0)
+		w:u8(0)
+		w:valueSlot(entry.payload)
+	end
+	return w:finish(), w.values
+end
+
+--- the responses in a server batch, shaped like the old reply tables
+local function repliesIn(buf: buffer, values: any, instances: any): { any }
+	local replies = {}
+	local r = codec.reader(
+		buf,
+		if type(values) == "table" then values else nil,
+		if type(instances) == "table" then instances else nil
+	)
+	r.at = 3
+	while not r:done() do
+		local kind = r:u8()
+		if kind == 4 then
+			local id = r:varint()
+			local ok = r:u8() == 1
+			local value = r:valueSlot()
+			table.insert(
+				replies,
+				{ id = id, ok = ok, data = if ok then value else nil, error = if ok then nil else value }
+			)
+		elseif kind == 2 then
+			r:varint()
+			r:valueSlot()
+		elseif kind == 9 then
+			r:nextValue()
+			r:valueSlot()
+		elseif kind == 8 then
+			r:varint()
+		else
+			break
+		end
+	end
+	return replies
+end
+
+local function watchReplies(replies: { any }): RBXScriptConnection
+	local events = ReplicatedStorage:WaitForChild("RemoteEvents"):WaitForChild("Events") :: RemoteEvent
+	return events.OnClientEvent:Connect(function(buf, values, instances)
+		for _, reply in repliesIn(buf, values, instances) do
+			table.insert(replies, reply)
+		end
+	end)
+end
 
 local function settleThisFrame()
 	task.defer(coroutine.running())
@@ -158,7 +217,8 @@ local function runTests()
 		assertEquals(Remote.fire("", {}), "invalid_action_name", "so is an empty action name")
 		assertEquals(Remote.fire("fireCheck", { ok = true }), nil, "a good payload is sent")
 		task.wait()
-		assertEquals(reached, true, "and handled")
+		task.wait()
+		assertEquals(reached, true, "and handled after the client's next flush")
 	end
 
 	print("Test 8: send() and sendAll() reach Remote.on() on the client, batched per frame")
@@ -181,7 +241,7 @@ local function runTests()
 		task.wait()
 		assertEquals(received[1], "double coins", "sendAll delivers")
 		assertEquals(received[2] and received[2].text, "just you", "send delivers to one player, in order")
-		assertEquals(fired, 1, "both travel in one message")
+		assertEquals(fired, 2, "one batch for the player and one shared broadcast")
 		assertEquals(folder:FindFirstChild("announce"), nil, "no RemoteEvent per event name")
 		asServer(function()
 			Remote.sendAll("announce", "now")
@@ -479,17 +539,17 @@ local function runTests()
 		})
 		local app = Rivue.createApp(Page)
 		app:mount(Instance.new("Folder"))
-		task.wait()
+		task.wait(0.1)
 		assertEquals(state.data.value, 8, "it runs straight away and keeps the result")
 		assertEquals(state.loading.value, false, "loading is done")
 		state.run({ n = 10 })
-		task.wait()
+		task.wait(0.1)
 		assertEquals(state.data.value, 20, "run() sends a new payload")
 		local failing = nil
 		Rivue.effectScope():run(function()
 			failing = Remote.useRequest("boom")
 		end)
-		task.wait()
+		task.wait(0.1)
 		assertEquals(failing.error.value, "handler_error", "errors land in error")
 		app:unmount()
 	end
@@ -498,15 +558,12 @@ local function runTests()
 	do
 		local folder = ReplicatedStorage:WaitForChild("RemoteEvents")
 		local requestEvent = folder:WaitForChild("Request") :: RemoteEvent
-		local responseEvent = folder:WaitForChild("Response") :: RemoteEvent
 		local replies: { any } = {}
-		local conn = responseEvent.OnClientEvent:Connect(function(reply)
-			table.insert(replies, reply)
-		end)
-		local function raw(request: any): any?
+		local conn = watchReplies(replies)
+		local function raw(entry: any): any?
 			table.clear(replies)
-			requestEvent:FireServer(request)
-			task.wait()
+			requestEvent:FireServer(rawBatch({ entry }))
+			task.wait(0.05)
 			return replies[1]
 		end
 		task.wait(1)
@@ -518,11 +575,13 @@ local function runTests()
 		local fine = raw({ action = "double", id = 3, payload = { n = 4 } })
 		assertEquals(fine and fine.data, 8, "ordinary numbers still work")
 
-		assertEquals(
-			raw({ action = "double", id = string.rep("x", 5000), payload = { n = 1 } }),
-			nil,
-			"a string id gets no reply"
-		)
+		table.clear(replies)
+		local cutBuf, cutValues = rawBatch({ { action = "double", id = 5, payload = { n = 1 } } })
+		local cut = buffer.create(buffer.len(cutBuf) - 1)
+		buffer.copy(cut, 0, cutBuf, 0, buffer.len(cut))
+		requestEvent:FireServer(cut, cutValues)
+		task.wait(0.05)
+		assertEquals(replies[1], nil, "a request cut off in the middle gets no reply")
 		assertEquals(
 			raw({ action = string.rep("a", 5000), id = 4, payload = {} }),
 			nil,
@@ -549,8 +608,10 @@ local function runTests()
 			end, { exclusive = true })
 		end)
 		table.clear(replies)
-		task.spawn(requestEvent.FireServer, requestEvent, { action = "withdraw", id = 10, payload = {} })
-		task.spawn(requestEvent.FireServer, requestEvent, { action = "withdraw", id = 11, payload = {} })
+		requestEvent:FireServer(rawBatch({
+			{ action = "withdraw", id = 10, payload = {} },
+			{ action = "withdraw", id = 11, payload = {} },
+		}))
 		task.wait(0.2)
 		assertEquals(most, 1, "an exclusive handler runs one call per player at a time")
 		local busy = false
@@ -584,17 +645,14 @@ local function runTests()
 	do
 		local folder = ReplicatedStorage:WaitForChild("RemoteEvents")
 		local requestEvent = folder:WaitForChild("Request") :: RemoteEvent
-		local responseEvent = folder:WaitForChild("Response") :: RemoteEvent
 		local replies: { any } = {}
-		local conn = responseEvent.OnClientEvent:Connect(function(reply)
-			table.insert(replies, reply)
-		end)
+		local conn = watchReplies(replies)
 
 		task.wait(1.1)
 		for i = 1, 500 do
-			requestEvent:FireServer({ action = "double", id = 1000 + i, payload = { n = 1 } })
+			requestEvent:FireServer(rawBatch({ { action = "double", id = 1000 + i, payload = { n = 1 } } }))
 		end
-		task.wait()
+		task.wait(0.05)
 		local refused = 0
 		for _, reply in replies do
 			if reply.error == "rate_limited" then
@@ -606,12 +664,14 @@ local function runTests()
 		task.wait(1.1)
 		local junk = { string.rep("x", 19000), 0 / 0 }
 		for i = 1, 10 do
-			requestEvent:FireServer({ action = "double", id = 2000 + i, payload = junk })
+			requestEvent:FireServer(rawBatch({ { action = "double", id = 2000 + i, payload = junk } }))
 		end
-		task.wait()
+		task.wait(0.05)
 		table.clear(replies)
-		requestEvent:FireServer({ action = "double", id = 3000, payload = { n = 1, note = string.rep("x", 15000) } })
-		task.wait()
+		requestEvent:FireServer(
+			rawBatch({ { action = "double", id = 3000, payload = { n = 1, note = string.rep("x", 15000) } } })
+		)
+		task.wait(0.05)
 		assertEquals(
 			replies[1] and replies[1].error,
 			"rate_limited",
@@ -619,7 +679,7 @@ local function runTests()
 		)
 		conn:Disconnect()
 
-		for _, name in { "Response", "Events", "UnreliableEvents" } do
+		for _, name in { "Events", "UnreliableEvents" } do
 			local event = folder:FindFirstChild(name) :: any
 			assertTrue(
 				event ~= nil and #event.OnServerEvent._conns > 0,
@@ -667,12 +727,11 @@ local function runTests()
 		local folder = ReplicatedStorage:WaitForChild("RemoteEvents")
 		local requestEvent = folder:WaitForChild("Request") :: RemoteEvent
 		for i = 1, 40 do
-			task.spawn(requestEvent.FireServer, requestEvent, { action = "slowSave", id = 4000 + i, payload = {} })
+			requestEvent:FireServer(rawBatch({ { action = "slowSave", id = 4000 + i, payload = {} } }))
 		end
 		task.wait(0.5)
 		assertTrue(most <= 10, `a player can only have a few handlers running at once (got {most})`)
 	end
-
 	print("Test 21: allow, schema, onSuspicious and trap")
 	do
 		local player = game:GetService("Players").LocalPlayer

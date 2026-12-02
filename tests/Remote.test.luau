@@ -122,7 +122,7 @@ local function runTests()
 		assertTrue(requestEvent:IsA("RemoteEvent"), "Should be a RemoteEvent")
 	end
 
-	print("Test 3: request() creates Response event")
+	print("Test 3: responses share the events remote")
 	do
 		-- nothing answers, so this times out
 		task.spawn(function()
@@ -130,9 +130,8 @@ local function runTests()
 		end)
 		task.wait(0.15)
 		local folder = ReplicatedStorage:FindFirstChild("RemoteEvents")
-		local responseEvent = folder and folder:FindFirstChild("Response")
-		assertTrue(responseEvent ~= nil, "Should create Response RemoteEvent")
-		assertTrue(responseEvent:IsA("RemoteEvent"), "Should be a RemoteEvent")
+		assertTrue(folder and folder:FindFirstChild("Events") ~= nil, "responses arrive on Events")
+		assertTrue(folder and folder:FindFirstChild("Response") == nil, "so there's no Response remote")
 	end
 
 	print("Test 4: request() times out properly")

@@ -53,6 +53,7 @@ export type Config = {
 	maxRequestsPerSecond: number?,
 	maxBytesPerSecond: number?,
 	maxConcurrentRequests: number?,
+	maxBatchSize: number?,
 }
 
 local settings = {
@@ -61,6 +62,7 @@ local settings = {
 	maxRequestsPerSecond = 60,
 	maxBytesPerSecond = 50000,
 	maxConcurrentRequests = 10,
+	maxBatchSize = 64,
 }
 
 --- call it with the same values on the server and the client, from a shared module

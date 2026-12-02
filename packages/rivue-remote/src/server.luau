@@ -131,25 +131,19 @@ local function statsFor(action: string): ActionStats
 end
 local serverConn: RBXScriptConnection? = nil
 
-local function processRequest(player: Player, req: unknown): RemoteResponse?
-	if type(req) ~= "table" then
-		suspect(player, "malformed")
-		return nil
-	end
-	local request = req :: { action: unknown, id: unknown, payload: unknown }
-	local action = request.action
+--- runs one request through every check and its handler; a nil first value means no reply is sent
+local function process(player: Player, action: unknown, payload: unknown): (boolean?, unknown)
 	if type(action) ~= "string" or #action > MAX_ACTION_LENGTH then
 		suspect(player, "malformed")
-		return nil
-	end
-	local id = request.id
-	local function reply(ok: boolean, data: unknown?, err: string?): RemoteResponse?
-		return if type(id) == "number" then { id = id :: any, ok = ok, data = data, error = err } else nil
+		return nil, nil
 	end
 
 	-- refusals are capped as well, or a client could make the server reply as fast as it sends
-	local function refuseQuietly(err: string): RemoteResponse?
-		return if take(player, REFUSALS, DEFAULT_MAX_PER_SECOND, 1) then reply(false, nil, err) else nil
+	local function refuseQuietly(err: string): (boolean?, unknown)
+		if take(player, REFUSALS, DEFAULT_MAX_PER_SECOND, 1) then
+			return false, err
+		end
+		return nil, nil
 	end
 
 	local actionHandler = handlers[action]
@@ -159,7 +153,7 @@ local function processRequest(player: Player, req: unknown): RemoteResponse?
 	end
 
 	local entry = statsFor(action)
-	local function refuse(err: string): RemoteResponse?
+	local function refuse(err: string): (boolean?, unknown)
 		entry.rejected += 1
 		return refuseQuietly(err)
 	end
@@ -186,7 +180,6 @@ local function processRequest(player: Player, req: unknown): RemoteResponse?
 		end
 	end
 
-	local payload = request.payload
 	local valid, validErr, size = validatePayload(payload)
 	local bytes = settings.maxBytesPerSecond
 	if bytes > 0 and not take(player, ALL_BYTES, bytes, size) then
@@ -203,7 +196,7 @@ local function processRequest(player: Player, req: unknown): RemoteResponse?
 		if not ran then
 			warnThrottled(`middleware:{action}`, `[RivueRemote] Middleware failed on '{action}': {allowed}`)
 			entry.failed += 1
-			return reply(false, nil, "handler_error")
+			return false, "handler_error"
 		elseif allowed == false then
 			return refuse("rejected")
 		end
@@ -253,9 +246,35 @@ local function processRequest(player: Player, req: unknown): RemoteResponse?
 		-- the client only learns that it failed, and the actual error stays in the server log
 		warnThrottled(`handler:{action}`, `[RivueRemote] Remote handler '{action}' failed: {result}`)
 		entry.failed += 1
-		return reply(false, nil, "handler_error")
+		return false, "handler_error"
 	end
-	return reply(true, result)
+	return true, result
+end
+
+local function processRequest(player: Player, req: unknown): RemoteResponse?
+	if type(req) ~= "table" then
+		suspect(player, "malformed")
+		return nil
+	end
+	local request = req :: { action: unknown, id: unknown, payload: unknown }
+	local ok, value = process(player, request.action, request.payload)
+	if ok == nil or type(request.id) ~= "number" then
+		return nil
+	end
+	return {
+		id = request.id :: number,
+		ok = ok,
+		data = if ok then value else nil,
+		error = if ok then nil else value :: string,
+	}
+end
+
+--- a request from the batch stream; reqId 0 is a fire, which gets no reply
+local function handleEntry(player: Player, action: unknown, reqId: number, payload: unknown)
+	local ok, value = process(player, action, payload)
+	if ok ~= nil and reqId > 0 then
+		wire.queueResponse(player, reqId, ok, value)
+	end
 end
 
 --- handler time includes any yields, like DataStore calls
@@ -286,13 +305,14 @@ local function listen()
 		end
 	end)
 
-	serverConn = wire.listenRequests(processRequest)
+	serverConn = wire.listenRequests(handleEntry, suspect)
 end
 
 local function register(actionName: string, handler: RequestHandler, opts: HandleOptions?)
 	assert(RunService:IsServer(), "[RivueRemote] Remote.handle() runs on the server")
 	assert(#actionName <= MAX_ACTION_LENGTH, `[RivueRemote] Action names are limited to {MAX_ACTION_LENGTH} characters`)
 	handlers[actionName] = handler
+	wire.actionId(actionName, 0)
 	limits[actionName] = if opts and opts.maxPerSecond then opts.maxPerSecond else DEFAULT_MAX_PER_SECOND
 	checks[actionName] = if opts then opts.check else nil
 	allows[actionName] = if opts then opts.allow else nil
