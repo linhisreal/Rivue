@@ -540,6 +540,314 @@ local function runTests()
 		assertTrue(ok and wire._heldCount() == 0, "and resetting drops it without an error")
 	end
 
+	local SNAPSHOT = {
+		id = "integer 1..99",
+		hp = "integer 0..1000",
+		ammo = "integer 0..30",
+		cf = "CFrame -4096..4096 step 0.01",
+		running = "boolean",
+		crouching = "boolean",
+		weapon = "AK47|M4|Pistol",
+	}
+	local function snapshot(i: number): any
+		return {
+			id = i,
+			hp = 500,
+			ammo = 12,
+			cf = CFrame.new(i, 5, -i, 0.1, 0.7, 0.1, 0.7),
+			running = i % 2 == 0,
+			crouching = false,
+			weapon = "M4",
+		}
+	end
+
+	print("Test 21: typed event round-trip")
+	do
+		local Snap = (Remote :: any).event("wire:snap", SNAPSHOT)
+		assertEquals((Remote :: any).event("wire:snap", SNAPSHOT), Snap, "declaring twice gives the same event")
+		local differs = pcall((Remote :: any).event, "wire:snap", { id = "integer" })
+		assertEquals(differs, false, "a different schema for the same name errors")
+		local got: any = nil
+		local conn = Snap.on(function(value)
+			got = value
+		end)
+		asServer(function()
+			Snap.sendAll(snapshot(7))
+		end)
+		task.wait(0.05)
+		conn:Disconnect()
+		assertTrue(got ~= nil and got.id == 7 and got.weapon == "M4" and got.hp == 500, "the value arrives")
+		assertTrue(got and math.abs(got.cf.Position.X - 7) < 0.006, "with its CFrame within a step")
+	end
+
+	print("Test 22: typed is smaller")
+	do
+		local Snap = (Remote :: any).event("wire:snap", SNAPSHOT)
+		local typedBytes, untypedBytes = 0, 0
+		local spy = eventsEvent.OnClientEvent:Connect(function(buf, values)
+			if typedBytes == 0 then
+				typedBytes = buffer.len(buf)
+			else
+				untypedBytes = buffer.len(buf)
+					+ (if type(values) == "table" then #game:GetService("HttpService"):JSONEncode(values) else 0)
+			end
+		end)
+		asServer(function()
+			for i = 1, 30 do
+				Snap.sendAll(snapshot(i))
+			end
+		end)
+		task.wait(0.05)
+		asServer(function()
+			for i = 1, 30 do
+				Remote.sendAll(
+					"wire:untyped",
+					{ id = i, hp = 500, ammo = 12, running = true, crouching = false, weapon = "M4" }
+				)
+			end
+		end)
+		task.wait(0.05)
+		spy:Disconnect()
+		assertTrue(typedBytes > 0 and typedBytes <= 30 * 26, `30 typed snapshots take {typedBytes} bytes`)
+		assertTrue(untypedBytes > typedBytes, "less than the same data untyped")
+	end
+
+	print("Test 23: out of range send fails")
+	do
+		local Snap = (Remote :: any).event("wire:snap", SNAPSHOT)
+		local bad = snapshot(1)
+		bad.hp = 5000
+		local err
+		asServer(function()
+			err = Snap.sendAll(bad)
+		end)
+		assertEquals(err, "out_of_range", "the send returns out_of_range")
+	end
+
+	print("Test 24: schema mismatch")
+	do
+		local Mm = (Remote :: any).event("wire:mm", { n = "integer 0..9" })
+		local heard = 0
+		local conn = Mm.on(function()
+			heard += 1
+		end)
+		asServer(function()
+			Mm.sendAll({ n = 1 })
+		end)
+		task.wait(0.05)
+		assertEquals(heard, 1, "a matching schema is heard")
+		wire._setClientHashForTest("wire:mm", 1)
+		asServer(function()
+			Mm.sendAll({ n = 2 })
+		end)
+		task.wait(0.05)
+		conn:Disconnect()
+		assertEquals(heard, 1, "a mismatched one is dropped")
+
+		local Mma = (Remote :: any).action("wire:mma", { payload = "integer 0..9" })
+		asServer(function()
+			Mma.handle(function(_player, n)
+				return n
+			end)
+		end)
+		task.wait(0.05)
+		assertEquals(Mma.request(3, 2), 3, "a typed request goes through")
+		wire._setClientHashForTest("wire:mma", 1)
+		local _, err = Mma.request(3, 2)
+		assertEquals(err, "schema_mismatch", "until the schemas differ")
+	end
+
+	print("Test 25: typed request payload")
+	do
+		local Buy = (Remote :: any).action("wire:buy", { payload = { id = "string 1..32", amount = "integer 1..99" } })
+		local seen: any = nil
+		asServer(function()
+			Buy.handle(function(_player, payload)
+				seen = payload
+				return true
+			end)
+		end)
+		task.wait(0.05)
+		assertEquals(Buy.request({ id = "sword", amount = 2 }, 2), true, "the request is answered")
+		assertTrue(seen and seen.id == "sword" and seen.amount == 2, "with its payload intact")
+		assertEquals(
+			Buy.fire({ id = "sword", amount = 500 }),
+			"out_of_range",
+			"the client refuses a value out of range"
+		)
+
+		task.wait(1.1)
+		table.clear(reports)
+		local wide = codec.compile({ id = "string 1..32", amount = "integer 0..255" })
+		local w = codec.writer()
+		w:reserve(3)
+		w:u8(KIND_REQUEST)
+		w:varint(0)
+		table.insert(w.values, "wire:buy")
+		w:varint(5)
+		w:u8(1)
+		codec.packFramed(w, wide, { id = "sword", amount = 200 })
+		requestEvent:FireServer(w:finish(), w.values)
+		task.wait(0.05)
+		assertTrue(table.find(reports, "malformed") ~= nil, "a raw payload outside the server's schema is malformed")
+	end
+
+	print("Test 26: instances keep their location check")
+	do
+		local Place = (Remote :: any).action("wire:place", { payload = { part = "BasePart in Workspace" } })
+		local ran = false
+		asServer(function()
+			Place.handle(function()
+				ran = true
+				return true
+			end)
+		end)
+		task.wait(1.1)
+		local loose = Instance.new("Part")
+		local plain = codec.compile({ part = "BasePart" })
+		local w = codec.writer()
+		w:reserve(3)
+		w:u8(KIND_REQUEST)
+		w:varint(0)
+		table.insert(w.values, "wire:place")
+		w:varint(6)
+		w:u8(1)
+		codec.packFramed(w, plain, { part = loose })
+		local replies: { any } = {}
+		local spy = eventsEvent.OnClientEvent:Connect(function(buf, values)
+			local r = codec.reader(buf, if type(values) == "table" then values else nil)
+			r.at = 3
+			if r:u8() == KIND_RESPONSE then
+				r:varint()
+				r:u8()
+				table.insert(replies, r:valueSlot())
+			end
+		end)
+		requestEvent:FireServer(w:finish(), w.values, w.instances)
+		task.wait(0.05)
+		spy:Disconnect()
+		assertEquals(ran, false, "a part outside Workspace never reaches the handler")
+		assertEquals(replies[1], "invalid_payload", "and is refused")
+		loose:Destroy()
+	end
+
+	print("Test 27: undeclared typed entry is skipped")
+	do
+		local got = {}
+		local conn = Remote.on("wire:after-typed", function(value)
+			table.insert(got, value)
+		end)
+		eventsEvent:SetAttribute("e950", "wire:undeclared#123")
+		task.wait(0.05)
+		local w = codec.writer()
+		w:u16(60200)
+		w:u8(0)
+		w:u8(1)
+		w:varint(950)
+		codec.packFramed(w, codec.compile({ n = "integer 0..9" }), { n = 4 })
+		w:u8(9)
+		table.insert(w.values, "wire:after-typed")
+		w:valueSlot("next")
+		eventsEvent:FireClient(me, w:finish(), w.values)
+		task.wait(0.05)
+		conn:Disconnect()
+		assertEquals(got[1], "next", "the entry after it still arrives")
+	end
+
+	print("Test 28: missing instance drops one entry")
+	do
+		local Hit = (Remote :: any).event("wire:hit", { part = "BasePart" })
+		local hits = 0
+		local got = {}
+		local hitConn = Hit.on(function()
+			hits += 1
+		end)
+		local conn = Remote.on("wire:after-hit", function(value)
+			table.insert(got, value)
+		end)
+		local part = Instance.new("Part")
+		local id
+		asServer(function()
+			id = wire.nameId("wire:hit", codec.compile({ part = "BasePart" }).hash)
+		end)
+		task.wait(0.05)
+		local w = codec.writer()
+		w:u16(60201)
+		w:u8(0)
+		w:u8(1)
+		w:varint(id)
+		codec.packFramed(w, codec.compile({ part = "BasePart" }), { part = part })
+		w:u8(9)
+		table.insert(w.values, "wire:after-hit")
+		w:valueSlot("next")
+		eventsEvent:FireClient(me, w:finish(), w.values, { {} })
+		task.wait(0.05)
+		hitConn:Disconnect()
+		conn:Disconnect()
+		assertEquals(hits, 0, "an entry whose Instance didn't replicate is dropped")
+		assertEquals(got[1], "next", "and the next entry still arrives")
+		part:Destroy()
+	end
+
+	print("Test 29: typed client fire")
+	do
+		local Shoot = (Remote :: any).action("wire:shoot", { payload = { at = "Vector3" } })
+		local at: any = nil
+		asServer(function()
+			Shoot.handle(function(_player, payload)
+				at = payload.at
+				return nil
+			end)
+		end)
+		task.wait(0.05)
+		assertEquals(Shoot.fire({ at = Vector3.new(1, 2, 3) }), nil, "the fire is sent")
+		task.wait(0.05)
+		assertEquals(at, Vector3.new(1, 2, 3), "and reaches the handler")
+	end
+
+	print("Test 30: sent batches are cleared and reused")
+	do
+		asServer(function()
+			Remote.send(me, "wire:pooled", { big = string.rep("x", 100) })
+			Remote.send(me, "wire:pooled", Instance.new("Part"))
+		end)
+		task.wait(0.05)
+		local pool = wire._poolForTest()
+		assertTrue(#pool > 0, "a sent batch goes back to the pool")
+		local clean = true
+		for _, w in pool do
+			if w.len ~= 0 or #w.values > 0 or #w.instances > 0 then
+				clean = false
+			end
+		end
+		assertTrue(clean, "with its buffer and side arrays cleared")
+	end
+
+	print("Test 31: pool is capped")
+	do
+		local fakes = {}
+		for i = 1, 1000 do
+			fakes[i] = Instance.new("Player") :: any
+		end
+		asServer(function()
+			for _, player in fakes do
+				Remote.send(player, "wire:many-players", 1)
+			end
+		end)
+		task.wait(0.05)
+		assertTrue(#wire._poolForTest() <= 256, `the pool keeps at most 256 batches (has {#wire._poolForTest()})`)
+	end
+
+	print("Test 32: payloads aren't touched")
+	do
+		local payload = { a = 1, b = { c = 2 } }
+		asServer(function()
+			Remote.send(me, "wire:untouched", payload)
+		end)
+		task.wait(0.05)
+		assertTrue(payload.a == 1 and payload.b.c == 2, "the caller's table keeps its fields")
+	end
+
 	print("\n========== REMOTE WIRE TESTS COMPLETE ==========\n")
 end
 

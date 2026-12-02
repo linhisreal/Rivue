@@ -123,9 +123,15 @@ function Writer.valueSlot(w: Writer, value: any)
 	end
 end
 
+--- Instances are read back in the order they were written, so no index goes in the buffer
 function Writer.instance(w: Writer, instance: Instance)
 	table.insert(w.instances, { instance })
-	Writer.varint(w, #w.instances)
+end
+
+function Writer.append(w: Writer, source: buffer, length: number)
+	ensure(w, length)
+	buffer.copy(w.buf, w.len, source, 0, length)
+	w.len += length
 end
 
 --- an exact-size copy, since remotes send the whole buffer
@@ -253,8 +259,8 @@ end
 
 --- an Instance that didn't replicate to this side comes back as nil
 function Reader.instance(r: Reader): Instance?
-	local index = Reader.varint(r)
-	local wrapped = r.instances[index]
+	r.instanceAt += 1
+	local wrapped = r.instances[r.instanceAt]
 	if type(wrapped) ~= "table" then
 		error(MALFORMED, 0)
 	end
@@ -602,7 +608,7 @@ local function slotNode(check: ((unknown) -> boolean)?): Node
 	return {
 		bits = 0,
 		pack = function(scope, value)
-			if check and not check(value) then
+			if (check and not check(value)) or not validate.validatePayload(value) then
 				return INVALID
 			end
 			Writer.valueSlot(scope.w, value)
@@ -861,7 +867,76 @@ local function compile(spec: any): Codec
 	}
 end
 
+local framing = newWriter()
+local detached: { any } = {}
+
+--- packs after a byte length and side-array counts, so a reader without the schema can still skip it
+local function packFramed(w: Writer, c: Codec, value: any): string?
+	framing.len = 0
+	framing.values = w.values
+	framing.instances = w.instances
+	local valueCount, instanceCount = #w.values, #w.instances
+	local err = c.pack(framing, value)
+	framing.values, framing.instances = detached, detached
+	if err then
+		return err
+	end
+	local addedInstances = #w.instances - instanceCount
+	if addedInstances >= 128 then
+		for i = #w.values, valueCount + 1, -1 do
+			w.values[i] = nil
+		end
+		for i = #w.instances, instanceCount + 1, -1 do
+			w.instances[i] = nil
+		end
+		return OUT_OF_RANGE
+	end
+	Writer.varint(w, framing.len)
+	Writer.varint(w, (#w.values - valueCount) * 128 + addedInstances)
+	Writer.append(w, framing.buf, framing.len)
+	return nil
+end
+
+--- with no codec, or an Instance that didn't replicate, the payload is skipped and the reason returned
+local function unpackFramed(r: Reader, c: Codec?): (any, string?)
+	local length = Reader.varint(r)
+	local sides = Reader.varint(r)
+	local valueCount, instanceCount = sides // 128, sides % 128
+	local start, valueStart, instanceStart = r.at, r.valueAt, r.instanceAt
+	need(r, length)
+	if valueStart + valueCount > #r.values or instanceStart + instanceCount > #r.instances then
+		error(MALFORMED, 0)
+	end
+	local finish = start + length
+	local function skip(reason: string): (any, string?)
+		r.at = finish
+		r.valueAt = valueStart + valueCount
+		r.instanceAt = instanceStart + instanceCount
+		return nil, reason
+	end
+	if not c then
+		return skip("schema_mismatch")
+	end
+	local limit = r.limit
+	r.limit = finish
+	local ok, value = pcall(c.unpack, r)
+	r.limit = limit
+	if not ok then
+		if value == MISSING_INSTANCE then
+			return skip(MISSING_INSTANCE)
+		end
+		error(MALFORMED, 0)
+	end
+	if r.at ~= finish or r.valueAt ~= valueStart + valueCount or r.instanceAt ~= instanceStart + instanceCount then
+		error(MALFORMED, 0)
+	end
+	return value, nil
+end
+
 codec.writer = newWriter
+codec.packFramed = packFramed
+codec.unpackFramed = unpackFramed
+codec.OUT_OF_RANGE = OUT_OF_RANGE
 codec.reader = newReader
 codec.compile = compile
 codec.hash = hash

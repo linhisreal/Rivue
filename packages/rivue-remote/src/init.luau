@@ -51,6 +51,43 @@ function Remote.schema(spec: any): (payload: unknown) -> boolean
 	return validate.compile(spec)
 end
 
+export type Event<T> = {
+	name: string,
+	send: (player: Player, value: T) -> string?,
+	sendAll: (value: T) -> string?,
+	on: (fn: (value: T) -> ()) -> Connection,
+}
+
+local events: { [string]: any } = {}
+
+--- one event shared by server and client, packed by its schema when it has one:
+--- `local Hit: Remote.Event<{ at: Vector3 }> = Remote.event("hit", { at = "Vector3" })`
+function Remote.event<T>(name: string, schema: any?): Event<T>
+	wire.declareEvent(name, schema)
+	local existing = events[name]
+	if existing then
+		return existing
+	end
+	local event = table.freeze({
+		name = name,
+		send = function(player: Player, value: T): string?
+			return wire.send(player, name, value)
+		end,
+		sendAll = function(value: T): string?
+			return wire.sendAll(name, value)
+		end,
+		on = function(fn: (value: T) -> ()): Connection
+			return wire.on(name, fn)
+		end,
+	})
+	events[name] = event
+	return event :: any
+end
+
+export type ActionOptions = {
+	payload: any?,
+}
+
 export type Action<Req, Res> = {
 	name: string,
 	request: (payload: Req, timeout: number?) -> (Res?, string?),
@@ -58,9 +95,11 @@ export type Action<Req, Res> = {
 	handle: (handler: (player: Player, payload: Req) -> Res, opts: HandleOptions?) -> (),
 }
 
---- one action shared by client and server, so both sides agree on its types:
---- `local Buy: Remote.Action<{ id: string }, boolean> = Remote.action("shop:buy")`
-function Remote.action<Req, Res>(name: string): Action<Req, Res>
+--- one action shared by client and server, so both sides agree on its types; a payload schema packs
+--- the request and checks it on the server:
+--- `local Buy: Remote.Action<{ id: string }, boolean> = Remote.action("shop:buy", { payload = { id = "string 1..32" } })`
+function Remote.action<Req, Res>(name: string, options: ActionOptions?): Action<Req, Res>
+	wire.declareAction(name, if options then options.payload else nil)
 	return table.freeze({
 		name = name,
 		request = function(payload: Req, timeout: number?): (Res?, string?)

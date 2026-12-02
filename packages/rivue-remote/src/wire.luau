@@ -15,12 +15,14 @@ local devtools = context.devtools
 local stopWithScope = context.stopWithScope
 local settings = context.settings
 local STATE_EVENT = context.STATE_EVENT
+local MAX_ACTION_LENGTH = context.MAX_ACTION_LENGTH
 local validatePayload = validate.validatePayload
 local checkOutgoing = validate.checkOutgoing
 local sizeOf = validate.sizeOf
 
 type Writer = codec.Writer
 type Reader = codec.Reader
+type Codec = codec.Codec
 
 export type RemoteRequest = {
 	action: string,
@@ -40,7 +42,9 @@ local wire = {}
 
 const CLIENT_WAIT_TIMEOUT = 5
 const HEADER_SIZE = 3
+const POOL_LIMIT = 256
 const FLUSH_INTERVAL = 1 / 60
+const KIND_TYPED_EVENT = 1
 const KIND_EVENT = 2
 const KIND_REQUEST = 3
 const KIND_RESPONSE = 4
@@ -85,23 +89,53 @@ local function getUnreliableEvent(): UnreliableRemoteEvent
 	return findOrCreate(getFolder(), "UnreliableRemoteEvent", "UnreliableEvents") :: UnreliableRemoteEvent
 end
 
---- a batch starts with room for its frame number and flags, filled in when it's sent
+local pool: { Writer } = {}
+
+--- a batch starts with room for its frame number and flags, filled in when it's sent; fired batches
+--- are reused, which keeps a new buffer and side arrays from being made every frame
 local function newBatch(): Writer
-	local w = codec.writer()
+	local w: Writer = table.remove(pool) or codec.writer()
 	w:reserve(HEADER_SIZE)
 	return w
 end
 
---- side arrays are only sent when they hold something, since every argument costs bytes
-local function fireBatch(w: Writer, fire: (...any) -> ())
-	local buf = w:finish()
-	if #w.instances > 0 then
-		fire(buf, if #w.values > 0 then w.values else false, w.instances)
-	elseif #w.values > 0 then
-		fire(buf, w.values)
-	else
-		fire(buf)
+--- cleared straight after its fire, so nothing a batch carried outlives the frame it was sent in
+local function recycle(w: Writer)
+	w:reset()
+	if #pool < POOL_LIMIT then
+		table.insert(pool, w)
 	end
+end
+
+--- side arrays are only sent when they hold something, since every argument costs bytes
+local function fireBatch(w: Writer, event: RemoteEvent, player: Player?, toAll: boolean?)
+	local buf = w:finish()
+	local values: any = if #w.values > 0 then w.values else false
+	local instances: any = if #w.instances > 0 then w.instances else nil
+	if player then
+		if instances then
+			pcall(event.FireClient, event, player, buf, values, instances)
+		elseif values then
+			pcall(event.FireClient, event, player, buf, values)
+		else
+			pcall(event.FireClient, event, player, buf)
+		end
+	elseif toAll then
+		if instances then
+			event:FireAllClients(buf, values, instances)
+		elseif values then
+			event:FireAllClients(buf, values)
+		else
+			event:FireAllClients(buf)
+		end
+	elseif instances then
+		event:FireServer(buf, values, instances)
+	elseif values then
+		event:FireServer(buf, values)
+	else
+		event:FireServer(buf)
+	end
+	recycle(w)
 end
 
 export type Connection = {
@@ -168,9 +202,7 @@ local function flushClient()
 	local batches = readyBatches
 	readyBatches = {}
 	for _, w in batches do
-		fireBatch(w, function(...)
-			event:FireServer(...)
-		end)
+		fireBatch(w, event)
 	end
 end
 
@@ -264,10 +296,55 @@ local function loadIds()
 	end
 end
 
-local function writeRequest(actionName: string, reqId: number, payload: unknown)
+local eventCodecs: { [string]: Codec } = {}
+local eventHashes: { [string]: number } = {}
+local actionCodecs: { [string]: Codec } = {}
+local actionHashes: { [string]: number } = {}
+
+local function declare(codecs: { [string]: Codec }, hashes: { [string]: number }, name: string, schema: any?): Codec?
+	local hash = if schema ~= nil then codec.hash(schema) else 0
+	local existing = hashes[name]
+	if existing ~= nil then
+		assert(existing == hash, `[RivueRemote] '{name}' already has a different schema`)
+		return codecs[name]
+	end
+	hashes[name] = hash
+	if schema ~= nil then
+		codecs[name] = codec.compile(schema)
+	end
+	return codecs[name]
+end
+
+--- declared from shared code, so the client and the server pack and read it with the same schema
+local function declareEvent(name: string, schema: any?): Codec?
+	return declare(eventCodecs, eventHashes, name, schema)
+end
+
+local function declareAction(name: string, schema: any?): Codec?
+	return declare(actionCodecs, actionHashes, name, schema)
+end
+
+local function actionCodec(name: string): Codec?
+	return actionCodecs[name]
+end
+
+--- typed payloads are checked while they're packed, so only untyped ones need the full scan
+local function checkRequest(actionName: unknown, payload: unknown): string?
+	if type(actionName) == "string" and actionCodecs[actionName] then
+		return if #actionName > MAX_ACTION_LENGTH then "invalid_action_name" else nil
+	end
+	return checkOutgoing(actionName, payload)
+end
+
+local function writeRequest(actionName: string, reqId: number, payload: unknown): string?
 	loadIds()
 	local known = knownActions[actionName]
-	local w = clientEntry(#actionName + sizeOf(payload))
+	local typed = actionCodecs[actionName]
+	if typed and known and known.hash ~= typed.hash then
+		return "schema_mismatch"
+	end
+	local w = clientEntry(#actionName + if typed then 0 else sizeOf(payload))
+	local len, valueCount = w.len, #w.values
 	w:u8(KIND_REQUEST)
 	if known then
 		w:varint(known.id)
@@ -276,8 +353,21 @@ local function writeRequest(actionName: string, reqId: number, payload: unknown)
 		table.insert(w.values, actionName)
 	end
 	w:varint(reqId)
-	w:u8(0)
-	w:valueSlot(payload)
+	if not typed then
+		w:u8(0)
+		w:valueSlot(payload)
+		return nil
+	end
+	w:u8(1)
+	local err = codec.packFramed(w, typed, payload)
+	if err then
+		w.len = len
+		for i = #w.values, valueCount + 1, -1 do
+			w.values[i] = nil
+		end
+		clientEntries -= 1
+	end
+	return err
 end
 
 local listeners: { [string]: { (payload: any) -> () } } = {}
@@ -307,6 +397,20 @@ local applyEntries: (batch: InboundBatch, limit: number) -> boolean
 local waitingOnId: number? = nil
 local holdTimer: thread? = nil
 local warnedIds: { [number]: true } = {}
+local warnedSkips: { [string]: true } = {}
+
+local function warnSkipped(name: string, reason: string)
+	local key = `{name}:{reason}`
+	if warnedSkips[key] then
+		return
+	end
+	warnedSkips[key] = true
+	if reason == codec.MISSING_INSTANCE then
+		warn(`[RivueRemote] dropped '{name}' entries whose Instance didn't replicate to this client`)
+	else
+		warn(`[RivueRemote] '{name}' schema differs between server and client, so its entries are dropped`)
+	end
+end
 
 local function broadcastFor(frameNumber: number): InboundBatch?
 	for i = 2, #inbound do
@@ -335,6 +439,20 @@ local function applyEntry(batch: InboundBatch, r: Reader): boolean
 		local settle = pendingRequests[reqId]
 		if settle then
 			settle(ok, value)
+		end
+	elseif kind == KIND_TYPED_EVENT then
+		local id = r:varint()
+		local known = knownNames[id]
+		if not known then
+			waitingOnId = id
+			return false
+		end
+		local typed = eventCodecs[known.name]
+		local value, skipped = codec.unpackFramed(r, if typed and typed.hash == known.hash then typed else nil)
+		if skipped then
+			warnSkipped(known.name, skipped)
+		else
+			dispatch(known.name, value)
 		end
 	elseif kind == KIND_EVENT then
 		local id = r:varint()
@@ -443,7 +561,7 @@ end
 
 --- returns the response data unchecked, so refine it before use
 local function request(actionName: string, payload: unknown, timeout: number?): (unknown?, string?)
-	local outgoingErr = checkOutgoing(actionName, payload)
+	local outgoingErr = checkRequest(actionName, payload)
 	if outgoingErr then
 		return nil, outgoingErr
 	end
@@ -452,6 +570,11 @@ local function request(actionName: string, payload: unknown, timeout: number?): 
 	nextRequestId += 1
 	local reqId = nextRequestId
 	connectEvents()
+	local started = os.clock()
+	local writeErr = writeRequest(actionName, reqId, payload)
+	if writeErr then
+		return nil, writeErr
+	end
 	local thread = coroutine.running()
 	local done = false
 	local waiting = false
@@ -482,9 +605,6 @@ local function request(actionName: string, payload: unknown, timeout: number?): 
 	end
 	timeoutThread = task.delay(timeoutValue, settle, false, nil, true)
 
-	local started = os.clock()
-	writeRequest(actionName, reqId, payload)
-
 	if not done then
 		waiting = true
 		coroutine.yield()
@@ -506,12 +626,11 @@ end
 
 --- returns the reason when the payload can't be sent
 local function fire(actionName: string, payload: unknown): string?
-	local outgoingErr = checkOutgoing(actionName, payload)
+	local outgoingErr = checkRequest(actionName, payload) or writeRequest(actionName, 0, payload)
 	if outgoingErr then
 		warn(`[RivueRemote] fire("{actionName}") wasn't sent: {outgoingErr}`)
 		return outgoingErr
 	end
-	writeRequest(actionName, 0, payload)
 	local tools = devtools()
 	if tools then
 		tools.event("send", actionName, `{sizeOf(payload)} B`)
@@ -592,16 +711,12 @@ flushServer = function()
 	for player, w in pending do
 		buffer.writeu16(w.buf, 0, frame)
 		buffer.writeu8(w.buf, 2, 0)
-		fireBatch(w, function(...)
-			pcall(event.FireClient, event, player, ...)
-		end)
+		fireBatch(w, event, player)
 	end
 	if shared then
 		buffer.writeu16(shared.buf, 0, frame)
 		buffer.writeu8(shared.buf, 2, FLAG_BROADCAST)
-		fireBatch(shared, function(...)
-			event:FireAllClients(...)
-		end)
+		fireBatch(shared, event, nil, true)
 	end
 end
 
@@ -625,7 +740,11 @@ local function outboxFor(player: Player): Writer
 	ensureTicking()
 	if not leavingConn then
 		leavingConn = Players.PlayerRemoving:Connect(function(leaving)
-			outbox[leaving] = nil
+			local unsent = outbox[leaving]
+			if unsent then
+				outbox[leaving] = nil
+				recycle(unsent)
+			end
 			markedUpTo[leaving] = nil
 		end)
 	end
@@ -643,12 +762,29 @@ local function broadcastEntry(): Writer
 	return w :: Writer
 end
 
-local function enqueue(player: Player, name: string, payload: unknown)
-	local id = nameId(name, 0)
-	local w = outboxFor(player)
-	w:u8(KIND_EVENT)
+--- a declared event is packed by its schema; anything else travels as a plain value
+local function writeEvent(w: Writer, name: string, payload: unknown): string?
+	local typed = eventCodecs[name]
+	if not typed then
+		local id = nameId(name, 0)
+		w:u8(KIND_EVENT)
+		w:varint(id)
+		w:valueSlot(payload)
+		return nil
+	end
+	local id = nameId(name, typed.hash)
+	local len = w.len
+	w:u8(KIND_TYPED_EVENT)
 	w:varint(id)
-	w:valueSlot(payload)
+	local err = codec.packFramed(w, typed, payload)
+	if err then
+		w.len = len
+	end
+	return err
+end
+
+local function enqueue(player: Player, name: string, payload: unknown): string?
+	return writeEvent(outboxFor(player), name, payload)
 end
 
 local function queueResponse(player: Player, reqId: number, ok: boolean, value: unknown)
@@ -665,6 +801,9 @@ local function checkSend(fnName: string, name: unknown, payload: unknown): strin
 	end
 	if type(name) ~= "string" or #name == 0 then
 		error(`[RivueRemote] {fnName}() needs an event name`, 3)
+	end
+	if eventCodecs[name] then
+		return nil
 	end
 	local valid, validErr = validatePayload(payload)
 	if not valid then
@@ -683,10 +822,13 @@ local function send(player: Player, name: string, payload: unknown, options: Sen
 	end
 	if options and options.unreliable then
 		getUnreliableEvent():FireClient(player, name, payload)
-	else
-		enqueue(player, name, payload)
+		return nil
 	end
-	return nil
+	local packErr = enqueue(player, name, payload)
+	if packErr then
+		warn(`[RivueRemote] send("{name}") wasn't sent: {packErr}`)
+	end
+	return packErr
 end
 
 local function sendAll(name: string, payload: unknown, options: SendOptions?): string?
@@ -696,14 +838,14 @@ local function sendAll(name: string, payload: unknown, options: SendOptions?): s
 	end
 	if options and options.unreliable then
 		getUnreliableEvent():FireAllClients(name, payload)
-	else
-		local id = nameId(name, 0)
-		local w = broadcastEntry()
-		w:u8(KIND_EVENT)
-		w:varint(id)
-		w:valueSlot(payload)
+		return nil
 	end
-	return nil
+	local packErr = writeEvent(broadcastEntry(), name, payload)
+	if packErr then
+		broadcastCount -= 1
+		warn(`[RivueRemote] sendAll("{name}") wasn't sent: {packErr}`)
+	end
+	return packErr
 end
 
 local function ignore() end
@@ -721,7 +863,7 @@ local function setupServer(): ()
 	getUnreliableEvent().OnServerEvent:Connect(ignore)
 end
 
-type InboundRequest = { action: unknown, reqId: number, payload: unknown }
+type InboundRequest = { action: unknown, reqId: number, payload: unknown, refusal: string? }
 
 local function isSideArray(value: unknown): boolean
 	return value == nil or value == false or type(value) == "table"
@@ -757,10 +899,20 @@ local function decodeRequests(buf: unknown, values: unknown, instances: unknown)
 			local id = r:varint()
 			local action = if id == 0 then r:nextValue() else resolveAction(id) or `#{id}`
 			local reqId = r:varint()
-			if r:u8() ~= 0 then
+			local typedFlag = r:u8()
+			if typedFlag == 0 then
+				table.insert(entries, { action = action, reqId = reqId, payload = r:valueSlot() })
+			elseif typedFlag == 1 then
+				local typed = if type(action) == "string" then actionCodecs[action] else nil
+				local payload, skipped = codec.unpackFramed(r, typed)
+				local refusal = if skipped == "schema_mismatch"
+					then skipped
+					elseif skipped then "invalid_payload"
+					else nil
+				table.insert(entries, { action = action, reqId = reqId, payload = payload, refusal = refusal })
+			else
 				error(codec.MALFORMED, 0)
 			end
-			table.insert(entries, { action = action, reqId = reqId, payload = r:valueSlot() })
 		end
 	end)
 	if not ok then
@@ -773,7 +925,13 @@ local requestConn: RBXScriptConnection? = nil
 
 --- every entry runs on its own thread, so a handler that yields doesn't hold up the rest of its batch
 local function listenRequests(
-	handle: (player: Player, action: unknown, reqId: number, payload: unknown) -> (),
+	handle: (
+		player: Player,
+		action: unknown,
+		reqId: number,
+		payload: unknown,
+		refusal: string?
+	) -> (),
 	suspect: (player: Player, reason: string) -> ()
 ): RBXScriptConnection
 	if requestConn then
@@ -786,7 +944,7 @@ local function listenRequests(
 			return
 		end
 		for _, entry in entries do
-			task.spawn(handle, player, entry.action, entry.reqId, entry.payload)
+			task.spawn(handle, player, entry.action, entry.reqId, entry.payload, entry.refusal)
 		end
 	end)
 	requestConn = connection
@@ -808,10 +966,26 @@ wire.queueResponse = queueResponse
 wire.subscribe = subscribe
 wire.addWithRemover = addWithRemover
 wire.listenRequests = listenRequests
+wire.declareEvent = declareEvent
+wire.declareAction = declareAction
+wire.actionCodec = actionCodec
 wire.actionId = actionId
 wire.nameId = nameId
 wire.resolveAction = resolveAction
 wire._clientFlushTick = clientTick
+wire._setClientHashForTest = function(name: string, hash: number)
+	for _, codecs in { eventCodecs, actionCodecs } do
+		local found = codecs[name]
+		if found then
+			local changed = table.clone(found)
+			changed.hash = hash
+			codecs[name] = changed
+		end
+	end
+end
+wire._poolForTest = function(): { Writer }
+	return pool
+end
 wire._forgetIds = function()
 	table.clear(knownActions)
 	table.clear(knownNames)

@@ -270,7 +270,14 @@ local function processRequest(player: Player, req: unknown): RemoteResponse?
 end
 
 --- a request from the batch stream; reqId 0 is a fire, which gets no reply
-local function handleEntry(player: Player, action: unknown, reqId: number, payload: unknown)
+local function handleEntry(player: Player, action: unknown, reqId: number, payload: unknown, refusal: string?)
+	if refusal then
+		suspect(player, refusal)
+		if reqId > 0 and take(player, REFUSALS, DEFAULT_MAX_PER_SECOND, 1) then
+			wire.queueResponse(player, reqId, false, refusal)
+		end
+		return
+	end
 	local ok, value = process(player, action, payload)
 	if ok ~= nil and reqId > 0 then
 		wire.queueResponse(player, reqId, ok, value)
@@ -312,9 +319,17 @@ local function register(actionName: string, handler: RequestHandler, opts: Handl
 	assert(RunService:IsServer(), "[RivueRemote] Remote.handle() runs on the server")
 	assert(#actionName <= MAX_ACTION_LENGTH, `[RivueRemote] Action names are limited to {MAX_ACTION_LENGTH} characters`)
 	handlers[actionName] = handler
-	wire.actionId(actionName, 0)
+	local typed = wire.actionCodec(actionName)
+	wire.actionId(actionName, if typed then typed.hash else 0)
 	limits[actionName] = if opts and opts.maxPerSecond then opts.maxPerSecond else DEFAULT_MAX_PER_SECOND
-	checks[actionName] = if opts then opts.check else nil
+	local check = if opts then opts.check else nil
+	if typed then
+		local ownCheck = check
+		check = function(payload: unknown): boolean
+			return typed.check(payload) and (ownCheck == nil or ownCheck(payload))
+		end
+	end
+	checks[actionName] = check
 	allows[actionName] = if opts then opts.allow else nil
 	traps[actionName] = nil
 	if opts and opts.exclusive then
