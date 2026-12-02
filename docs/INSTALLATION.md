@@ -18,7 +18,7 @@ There are four ways to do it, so pick whichever fits how you already work.
 ```toml [wally.toml]
 [dependencies]
 RivueUI = "linhisreal/rivue-ui@0.10.0-rc.2"
-RivueRemote = "linhisreal/rivue-remote@0.8.0-beta.2" # optional, client/server calls
+RivueRemote = "linhisreal/rivue-remote@0.9.0-beta.1" # optional, client/server calls
 RivueRouter = "linhisreal/rivue-router@0.3.0-beta.2" # optional, screens and history
 ```
 

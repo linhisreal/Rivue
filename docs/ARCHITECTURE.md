@@ -16,7 +16,7 @@ Four packages, and only one of them depends on another.
 | Package | Source | Depends on |
 |---|---|---|
 | RivueUI | `packages/rivue-ui/src` | nothing |
-| RivueRemote | `packages/rivue-remote/src/init.luau` | nothing |
+| RivueRemote | `packages/rivue-remote/src` | nothing |
 | RivueRouter | `packages/rivue-router/src/init.luau` | the game's RivueUI |
 | RivueDevTools | `packages/rivue-devtools/src` | attributes RivueUI writes |
 
@@ -123,7 +123,7 @@ forth until long past the heat death of the universe. `nextTick` callbacks run o
 
 ```mermaid
 flowchart LR
-    W["state changes"] --> S["sync watchers<br/>right away"]
+    W["state changes"]:::start --> S["sync watchers<br/>right away"]
     W --> M["micro queue<br/>pre watchers, effects"]
     M --> U["update queue<br/>components, parents first"]
     U --> N["nextTick resumes"]
@@ -165,13 +165,13 @@ vnode on every patch:
 
 ```mermaid
 flowchart TD
-    A{"new is nil?"} -- yes --> X["unmount old"]
-    A -- no --> R["swap a registered name<br/>for its component"]
+    A{"new is nil?"}:::start -- no --> R["swap a registered name<br/>for its component"]
+    A -- yes --> X["unmount old"]
     R --> B{"old is nil?"}
+    B -- no --> C{"same type<br/>and key?"}
     B -- yes --> MT["mount: Fragment, Teleport,<br/>KeepAlive child, component,<br/>function component or element"]
-    B -- no --> C{"same type and key?"}
+    C -- yes --> UP["update in place"]:::ok
     C -- no --> RM["unmount old, mount new"]
-    C -- yes --> UP["update in place"]
 ```
 
 - `h()` resolves local `components`; `patch` resolves `app:component()` names.
@@ -232,16 +232,78 @@ runs out, so moving one item usually writes just one value.
 
 ## RivueRemote
 
-Requests are `{ action, id, payload }` on one RemoteEvent, and replies go back to that player on
-another. `fire()` doesn't expect a reply, so it has no id.
+`src/init.luau` is the public API. The work happens in six modules, and each one only requires
+the ones listed above it:
+
+```
+context.luau    settings, finding RivueUI, the DevTools hook
+validate.luau   payload checks and the schema compiler
+codec.luau      packs schema-typed values into buffers
+wire.luau       batches, name ids, the three RemoteEvents
+server.luau     handlers, middleware, rate limits, onSuspicious and trap
+state.luau      Remote.state and useState
+```
+
+### Batches
+
+Everything reliable travels as batches on two RemoteEvents in `ReplicatedStorage.RemoteEvents`:
+`Request` carries client batches up, and `Events` carries server batches down. A batch is a buffer
+plus two side arrays, one for strings and tables and one for Instances, since a buffer can't hold
+those.
+
+```
+batch ::= [u16 frame][u8 flags] entry*
+entry ::= [u8 kind] ...     1 typed event, 2 event, 3 request, 4 response,
+                            5 state full, 6 state delta, 7 state removed, 8 marker
+```
+
+`wire.luau` has the full byte layout of each kind at the top of the file.
+
+- The server flushes on Heartbeat: one batch per player, then one broadcast batch for `sendAll`.
+  The client sends at most once every 1/60 s, since firing faster can stall the server's network.
+- A marker tells a client how much of this frame's broadcast it has to apply before the rest of
+  its own batch, so a `send` and a `sendAll` arrive in the order they were made.
+- A client applies batches strictly in arrival order. One that waits on a name id or a broadcast
+  holds back the rest, and gives up after 5 seconds so it can't stall the client for good.
+- Event and action names go over the wire as varint ids. The server publishes each id as an
+  attribute on the remotes, which replicates before any batch that uses it.
+- Clients only ever send requests. The server reads a whole client batch before running anything,
+  and drops it if any part is broken.
+- `fire()` is a request with id 0, so there's no reply. Unreliable events skip all of this and go
+  as `(name, payload)` on `UnreliableEvents`.
+- Written batches go back to a pool of up to 256, so a busy frame doesn't make new buffers.
 
 ![The checks a request goes through on the server, and the error each one returns](assets/diagrams/remote-request.webp)
 
-- `send`/`sendAll` share one reliable and one unreliable RemoteEvent; a frame's sends to a player
-  go as one message.
-- `Remote.state` uses the same batches. Each state has a version, so clients keep the newest value
-  whatever order the snapshot and updates arrive in. The snapshot is a reserved request.
-- RivueUI is found lazily, the way the router does it, and is optional.
+### Packing
+
+A schema compiles once into a tree of nodes, and `codec.luau` packs a payload by walking it.
+Booleans, optional fields and each CFrame's rotation share flag bits, rounded up to whole
+bytes.
+
+- A schema whose size never changes, like a struct of numbers, vectors and CFrames, also gets a
+  flat packer: a list of steps that writes the whole payload in one pass, with no tree walk and
+  no garbage.
+- A CFrame's rotation is a quaternion with the largest part left out ("smallest three"). The other
+  three take 16 bits each. When the flag bytes have 3 bits to spare, a rotation takes 17, which
+  halves the worst error to about 0.002 degrees.
+- Each typed event gets a sender built once, with its name id looked up ahead of time.
+- Each id is published with a hash of its schema. A client whose schema differs gets
+  `"schema_mismatch"` instead of sending, and skips a typed event it can't read by its length
+  instead of reading garbage.
+
+### State
+
+`Remote.state` rides the same batches. Each state has a version, and the first sync is a
+reserved request.
+
+- A `set` that only changes some string keys at the top level sends a delta. The delta carries the
+  version it was made from, and a client holding any other version throws it away and asks for
+  the whole value again.
+- Private keys stay on the server. Each player's view leaves them out, and a change only to them
+  sends nothing.
+- Every `useState` on a client shares one ref per state.
+- RivueUI is found lazily, the way the router does it. It's only needed for the composables.
 
 ## RivueRouter
 

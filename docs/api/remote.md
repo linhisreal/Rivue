@@ -195,8 +195,10 @@ function Remote.flush()
 **Returns** the reason if the payload couldn't be sent.
 
 > [!NOTE]
-> Sends are batched per player until the end of the frame, in order, and `Remote.flush()` sends
-> them right now. Roblox drops unreliable payloads over about 900 bytes.
+> Sends wait for the end of the frame. Each player gets one batch, and everything sent with
+> `sendAll` goes out once, in a single batch shared by everyone. Clients still see them in the
+> order you called them. `Remote.flush()` sends right now. Roblox drops unreliable payloads over
+> about 900 bytes.
 
 ### Example
 
@@ -207,6 +209,54 @@ game.Players.PlayerAdded:Connect(function(player)
 end)
 Remote.sendAll("Announcement", "Double coins for 10 minutes!")
 Remote.sendAll("round:time", 90, { unreliable = true })
+```
+
+---
+
+## Remote.event()
+
+An event from the server to clients that both sides declare in a shared module. Give it a schema
+and its payloads are packed into a few bytes instead of being sent as a table. See
+[packing](#packing) for what each type costs.
+
+```lua signature
+function Remote.event<T>(name: string, schema: any?): Event<T>
+
+type Event<T> = {
+	name: string,
+	send: (player: Player, value: T) -> string?,
+	sendAll: (value: T) -> string?,
+	on: (callback: (value: T) -> ()) -> Connection,
+}
+```
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `name` | `string` | | the event name |
+| `schema` | `any?` | | a [`Remote.schema()`](#remoteschema) spec; without one, payloads go as plain values |
+
+**Returns** an `Event`. `send` and `sendAll` work like the functions of the same name and run on
+the server. `on` runs on the client. Calling `Remote.event` again with the same name gives back
+the same event, and a different schema for that name errors.
+
+> [!NOTE]
+> A value that doesn't fit its schema isn't sent: `send` returns `"out_of_range"` or `"invalid"`
+> and warns. If the server and a client disagree on a schema, that client drops the event and
+> warns once.
+
+### Example
+
+```lua
+local Hit = Remote.event("combat:hit", {
+	target = "integer 1..999",
+	damage = "integer 0..500",
+	at = "Vector3 -4096..4096 step 0.01",
+	critical = "boolean",
+})
+
+Hit.on(function(hit)
+	print(hit.target, hit.damage, hit.critical)
+end)
 ```
 
 ---
@@ -254,11 +304,16 @@ function Remote.schema(spec: any): (payload: unknown) -> boolean
 |---|---|---|---|
 | `"string"`, `"number"`, `"integer"`, `"boolean"`, `"any"` | | | that type; `"any"` is anything but `nil` |
 | `"number 0..1"`, `"string 1..32"` | | | a range, or a length for strings; either end can be left out |
+| `"number -10..10 step 0.5"` | | | a number in that range, packed to the nearest step |
+| `"AK47\|M4\|Pistol"` | | | one of these strings |
 | `"Vector3"`, `"CFrame"`, ... | | | that datatype |
+| `"Vector3 -100..100 step 0.01"` | | | each axis (a CFrame's position) in that range, packed to the step |
 | `"Player"`, `"BasePart"`, ... | | | an Instance that `IsA` that class |
+| `"BasePart in Workspace.Map"` | | | an Instance of that class inside that place; the path is a service, then children, looked up on every check |
+| `Remote.inside(folder, "BasePart")` | | | the same for a folder you made at runtime; the class can be left out |
 | `"string?"` | | | also allows `nil` |
 | `{ field = spec }` | | | a table with exactly these fields |
-| `{ spec }` | | | an array without holes |
+| `{ spec }`, `{ spec, max = 50 }` | | | an array without holes, at most `max` long |
 | a function | | | your own check |
 
 ### Example
@@ -269,9 +324,41 @@ local check = Remote.schema({
 	id = "string 1..32",
 	amount = "integer 1..99",
 	gift = "Player?",
-	tags = { "string ..16" },
+	tags = { "string ..16", max = 8 },
+	target = "BasePart in Workspace",
 })
 ```
+
+### Packing
+
+[`Remote.event()`](#remoteevent) and [`Remote.action()`](#remoteaction) pack payloads by their
+schema, so they take a few bytes instead of a whole table:
+
+| Spec | Bytes | Comes back |
+|---|---|---|
+| `"integer a..b"` | 1 to 4, by the size of the range | exactly |
+| `"integer"`, `"number"`, `"number a..b"` | 8 | exactly |
+| `"number a..b step s"` | 1 to 4, by how many steps fit | within half a step |
+| `"boolean"` | 1 bit | exactly |
+| `"string a..b"` | 1 (2 past 255 characters) plus the string | exactly |
+| `"A\|B\|C"` | 1 | exactly |
+| `"Vector3"` | 12 | exactly, since Roblox keeps Vector3 as 32-bit floats |
+| `"Vector3 a..b step s"` | 1 to 4 per axis | within half a step |
+| `"CFrame"` | 18 | position exactly, rotation within 0.004 degrees |
+| `"CFrame a..b step s"` | 3 to 12 for the position, plus 6 | position within half a step |
+| Instances | none in the buffer | the Instance, or `nil` if it didn't reach this client |
+| other datatypes, `"any"`, functions | sent as plain values next to the packed bytes | as sent |
+
+> [!WARNING]
+> A stepped value is rounded, so send absolute values, never small amounts to add up. A position
+> that moves `+0.004` studs a frame rounds to `0` every time and never moves on the client. Send
+> where it is instead. Amounts the server counts exactly, like coins or damage, should be
+> integers. CFrames come back orthonormalized.
+
+> [!NOTE]
+> A value outside its range is refused rather than squeezed in, so `"integer 0..1000"` given
+> `1500` doesn't send at all. A required Instance that didn't replicate to a client (with
+> StreamingEnabled, say) drops that one event on that client.
 
 ---
 
@@ -315,7 +402,7 @@ end)
 ### Details
 
 - Reasons: `"malformed"`, `"unknown_action"`, `"rate_limited"`, `"forbidden"`,
-  `"invalid_payload"`, `"trap"` and the payload errors.
+  `"invalid_payload"`, `"trap"`, `"batch_too_large"`, `"schema_mismatch"` and the payload errors.
 
 ---
 
@@ -325,7 +412,7 @@ A typed action both sides share. Put it in a ModuleScript in ReplicatedStorage, 
 autocomplete on both ends.
 
 ```lua signature
-function Remote.action<Req, Res>(name: string): Action<Req, Res>
+function Remote.action<Req, Res>(name: string, options: { payload: any? }?): Action<Req, Res>
 
 type Action<Req, Res> = {
 	name: string,
@@ -338,19 +425,28 @@ type Action<Req, Res> = {
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `name` | `string` | | the action name |
+| `options.payload` | `any?` | | a [`Remote.schema()`](#remoteschema) spec for the request payload |
 
 **Returns** an `Action` whose `request`, `fire` and `handle` work like the functions of the same
-name, typed by `Req` and `Res`.
+name, typed by `Req` and `Res`. With `options.payload`, the client packs the payload by that
+schema, and the server checks it before the handler, on top of any `check` you give `handle`.
+
+> [!NOTE]
+> Client-to-server traffic always goes through actions, so it always gets the rate limits,
+> `allow`, middleware and checks. If the two sides disagree on the schema, the request fails with
+> `"schema_mismatch"`.
 
 ### Example
 
 ```lua
 local Actions = {
-	buy = Remote.action("shop:buy") :: Remote.Action<{ id: string }, boolean>,
+	buy = Remote.action("shop:buy", {
+		payload = { id = "string 1..32", amount = "integer 1..99" },
+	}) :: Remote.Action<{ id: string, amount: number }, boolean>,
 }
 
 task.spawn(function()
-	local bought, err = Actions.buy.request({ id = "sword" })
+	local bought, err = Actions.buy.request({ id = "sword", amount = 1 })
 end)
 ```
 
@@ -364,23 +460,31 @@ A server value that clients can read, either shared or set per player. Players w
 get the current value.
 
 ```lua signature
-function Remote.state<T>(name: string, initial: T): State<T>
+function Remote.state<T>(name: string, initial: T, options: { private: { string }? }?): State<T>
 
 type State<T> = {
 	set: (value: T) -> string?,
 	setFor: (player: Player, value: T?) -> string?,
 	get: (player: Player?) -> T,
+	destroy: () -> (),
 }
 ```
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `name` | `string` | | unique; a second state with the same name errors |
+| `name` | `string` | | unique while the state exists; a second live state with the same name errors |
 | `initial` | `T` | | the starting value; checked like a payload |
+| `options.private` | `{ string }?` | | top-level keys that stay on the server |
 
 **Returns** a `State<T>`. `set` changes the shared value; `setFor(player, value)` overrides it for
 one player, and `nil` removes the override. Both return the reason if the value can't be sent,
-and warn.
+and warn. `get` on the server returns the whole value, private keys included. `destroy` removes
+the state from every client and frees its name, which suits per-match states.
+
+> [!NOTE]
+> For a table, clients only get the keys that changed since the last value they saw. A change
+> clients can't see, like one to a private key, sends nothing at all. `set` copies what it sends,
+> so changing your table afterwards doesn't leak to clients until you `set` it again.
 
 ### Example
 
@@ -388,6 +492,7 @@ and warn.
 ```lua
 local round = Remote.state("round", { phase = "lobby" })
 local coins = Remote.state("coins", 0)
+local profile = Remote.state("profile", { level = 1, saveToken = "" }, { private = { "saveToken" } })
 
 round.set({ phase = "playing" })
 game.Players.PlayerAdded:Connect(function(player)
@@ -415,8 +520,11 @@ function Remote.onState(name: string, callback: (value: any) -> ()): Connection
 | `default` | `T?` | | `useState`: the value until the real one loads |
 | `callback` | `(value) -> ()` | | `onState`: runs on each change |
 
-**Returns** `useState` returns a read-only ref. `getState` returns the current value. `onState`
-returns a `Connection`, which disconnects on unmount when made in `setup()`.
+**Returns** `useState` returns a read-only ref. Without a default, every caller gets the same ref
+for that state, so a screen full of components reading one state shares one value. `getState`
+returns the current value. `onState` returns a `Connection`, which disconnects on unmount when made
+in `setup()`. When a state is destroyed they all see `nil`, and a new state with the same name
+picks up where it left off.
 
 > [!WARNING]
 > `getState` yields the first time, while values load. `useState` needs RivueUI, and errors
@@ -498,9 +606,13 @@ function Remote.configure(config: RemoteConfig)
 | `config.maxRequestsPerSecond` | `number` | `60` | requests per player per second, all actions |
 | `config.maxBytesPerSecond` | `number` | `50000` | payload bytes per player per second, all actions |
 | `config.maxConcurrentRequests` | `number` | `10` | a player's handlers running at once; more get `"busy"` |
+| `config.maxBatchSize` | `number` | `64` | requests in one batch from a client; a bigger batch is dropped whole |
 
 > [!NOTE]
-> `0` turns off the last three. An unknown setting, or a value below 0, errors.
+> `0` turns off `maxRequestsPerSecond`, `maxBytesPerSecond` and `maxConcurrentRequests`. An unknown
+> setting, or a value below 0, errors. Clients send their requests together at most 60 times a
+> second and split them to stay under `maxBatchSize` and `maxPayloadSize`, so normal play never
+> hits these limits.
 
 ### Example
 
@@ -560,6 +672,8 @@ Here are the errors `request()` can return:
 | `"payload_bad_number"` | | | NaN or infinity, including inside a datatype |
 | `"payload_unsafe_type"` | | | something RemoteEvents can't send |
 | `"payload_too_large"`, `"payload_too_deep"` | | | over the size or nesting limit |
+| `"out_of_range"`, `"invalid"` | | | a typed payload doesn't fit its schema, so it wasn't sent |
+| `"schema_mismatch"` | | | the client and server have different schemas for that action |
 
 ---
 

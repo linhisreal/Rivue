@@ -22,7 +22,7 @@ export type State<T> = state.State<T>
 
 local Remote = {}
 
-Remote.version = "0.8.0-beta.2"
+Remote.version = "0.9.0-beta.1"
 Remote.__index = Remote
 
 Remote.configure = context.configure
