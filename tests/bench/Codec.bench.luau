@@ -75,5 +75,23 @@ return function()
 		end
 	end)
 
+	local RunService = game:GetService("RunService") :: any
+	local Remote = require(ReplicatedStorage:WaitForChild("RivueRemote")) :: any
+	local isServer = RunService.IsServer
+	RunService.IsServer = function()
+		return true
+	end
+	local Snap = Remote.event("bench:snapshot", SNAPSHOT)
+	measure("remote-sendall-snapshot", function()
+		for i, snapshot in snapshots do
+			Snap.sendAll(snapshot)
+			if i % 30 == 0 then
+				Remote.flush()
+			end
+		end
+		Remote.flush()
+	end)
+	RunService.IsServer = isServer
+
 	print("\n========== CODEC BENCHMARK COMPLETE ==========\n")
 end

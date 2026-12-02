@@ -1,4 +1,5 @@
 --!strict
+--!native
 --!optimize 2
 -- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
@@ -300,6 +301,16 @@ type Node = {
 	unpack: (scope: UnpackScope) -> any,
 }
 
+local function setBit(scope: PackScope, on: boolean)
+	local bit = scope.bit
+	if on then
+		local buf = scope.w.buf
+		local at = scope.flagAt + bit // 8
+		buffer.writeu8(buf, at, bit32.bor(buffer.readu8(buf, at), bit32.lshift(1, bit % 8)))
+	end
+	scope.bit = bit + 1
+end
+
 local function setBits(scope: PackScope, value: number, count: number)
 	for _ = 1, count do
 		if value % 2 == 1 then
@@ -440,7 +451,7 @@ local booleanNode: Node = {
 		if type(value) ~= "boolean" then
 			return INVALID
 		end
-		setBits(scope, if value then 1 else 0, 1)
+		setBit(scope, value)
 		return nil
 	end,
 	unpack = function(scope)
@@ -526,8 +537,17 @@ local function vectorNode(kind: string, axis: Node): Node
 end
 
 --- read from the rotation matrix, which has no special cases at zero or half-turn rotations
-local function quaternionOf(cf: CFrame): (number, number, number, number)
-	local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = cf:GetComponents()
+local function quaternionOf(
+	r00: number,
+	r01: number,
+	r02: number,
+	r10: number,
+	r11: number,
+	r12: number,
+	r20: number,
+	r21: number,
+	r22: number
+): (number, number, number, number)
 	local trace = r00 + r11 + r22
 	if trace > 0 then
 		local s = math.sqrt(trace + 1) * 2
@@ -551,13 +571,12 @@ local function cframeNode(axis: Node): Node
 			if typeof(value) ~= "CFrame" then
 				return INVALID
 			end
-			local cf = value :: CFrame
-			local p = cf.Position
-			local err = axis.pack(scope, p.X) or axis.pack(scope, p.Y) or axis.pack(scope, p.Z)
+			local px, py, pz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = (value :: CFrame):GetComponents()
+			local err = axis.pack(scope, px) or axis.pack(scope, py) or axis.pack(scope, pz)
 			if err then
 				return err
 			end
-			local x, y, z, w = quaternionOf(cf)
+			local x, y, z, w = quaternionOf(r00, r01, r02, r10, r11, r12, r20, r21, r22)
 			if not (isFiniteNumber(x) and isFiniteNumber(y) and isFiniteNumber(z) and isFiniteNumber(w)) then
 				return OUT_OF_RANGE
 			end
@@ -640,7 +659,7 @@ local function optionalNode(inner: Node): Node
 	return {
 		bits = 1 + inner.bits,
 		pack = function(scope, value)
-			setBits(scope, if value == nil then 0 else 1, 1)
+			setBit(scope, value ~= nil)
 			return if value == nil then nil else inner.pack(scope, value)
 		end,
 		unpack = function(scope)
@@ -657,6 +676,11 @@ local function structNode(fields: { [string]: Node }): Node
 		bits += node.bits
 	end
 	table.sort(keys)
+	local nodes: { Node } = {}
+	for i, key in keys do
+		nodes[i] = fields[key]
+	end
+	local count = #keys
 	return {
 		bits = bits,
 		pack = function(scope, value)
@@ -664,12 +688,12 @@ local function structNode(fields: { [string]: Node }): Node
 				return INVALID
 			end
 			for key in value do
-				if type(key) ~= "string" or fields[key] == nil then
+				if fields[key] == nil then
 					return INVALID
 				end
 			end
-			for _, key in keys do
-				local err = fields[key].pack(scope, value[key])
+			for i = 1, count do
+				local err = nodes[i].pack(scope, value[keys[i]])
 				if err then
 					return err
 				end
@@ -677,29 +701,40 @@ local function structNode(fields: { [string]: Node }): Node
 			return nil
 		end,
 		unpack = function(scope)
-			local out = {}
-			for _, key in keys do
-				out[key] = fields[key].unpack(scope)
+			local out = table.clone(fields)
+			for i = 1, count do
+				out[keys[i]] = nodes[i].unpack(scope)
 			end
 			return out
 		end,
 	}
 end
 
---- a node with its own flag bytes, so lists can repeat it
+--- a node with its own flag bytes, so lists can repeat it; its scope is reused between calls, since
+--- schemas can't nest a node inside itself
 local function scoped(node: Node): Node
 	local flagBytes = math.ceil(node.bits / 8)
+	local packScope: PackScope = { w = nil :: any, flagAt = 0, bit = 0 }
+	local unpackScope: UnpackScope = { r = nil :: any, flagAt = 0, bit = 0 }
 	return {
 		bits = 0,
 		pack = function(scope, value)
-			local inner = { w = scope.w, flagAt = Writer.reserve(scope.w, flagBytes), bit = 0 }
-			return node.pack(inner, value)
+			packScope.w = scope.w
+			packScope.flagAt = Writer.reserve(scope.w, flagBytes)
+			packScope.bit = 0
+			local err = node.pack(packScope, value)
+			packScope.w = nil :: any
+			return err
 		end,
 		unpack = function(scope)
 			need(scope.r, flagBytes)
-			local inner = { r = scope.r, flagAt = scope.r.at, bit = 0 }
+			unpackScope.r = scope.r
+			unpackScope.flagAt = scope.r.at
+			unpackScope.bit = 0
 			scope.r.at += flagBytes
-			return node.unpack(inner)
+			local value = node.unpack(unpackScope)
+			unpackScope.r = nil :: any
+			return value
 		end,
 	}
 end
@@ -860,12 +895,16 @@ export type Codec = {
 --- a failed pack leaves the writer as it was, so a refused value never reaches the wire
 local function compile(spec: any): Codec
 	local root = scoped(compileNode(spec))
+	local packScope: PackScope = { w = nil :: any, flagAt = 0, bit = 0 }
+	local unpackScope: UnpackScope = { r = nil :: any, flagAt = 0, bit = 0 }
 	return {
 		hash = hash(spec),
 		check = validate.compile(spec),
 		pack = function(w, value)
 			local len, valueCount, instanceCount = w.len, #w.values, #w.instances
-			local err = root.pack({ w = w, flagAt = 0, bit = 0 }, value)
+			packScope.w = w
+			local err = root.pack(packScope, value)
+			packScope.w = nil :: any
 			if err then
 				w.len = len
 				for i = #w.values, valueCount + 1, -1 do
@@ -878,7 +917,10 @@ local function compile(spec: any): Codec
 			return err
 		end,
 		unpack = function(r)
-			return root.unpack({ r = r, flagAt = 0, bit = 0 })
+			unpackScope.r = r
+			local value = root.unpack(unpackScope)
+			unpackScope.r = nil :: any
+			return value
 		end,
 	}
 end
