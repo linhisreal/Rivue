@@ -124,11 +124,11 @@ local function fireBatch(w: Writer, event: RemoteEvent, player: Player?, toAll: 
 		end
 	elseif toAll then
 		if instances then
-			event:FireAllClients(buf, values, instances)
+			pcall(event.FireAllClients, event, buf, values, instances)
 		elseif values then
-			event:FireAllClients(buf, values)
+			pcall(event.FireAllClients, event, buf, values)
 		else
-			event:FireAllClients(buf)
+			pcall(event.FireAllClients, event, buf)
 		end
 	elseif instances then
 		event:FireServer(buf, values, instances)
@@ -231,7 +231,10 @@ local function clientEntry(valueBytes: number): Writer
 	local w = clientBatch
 	if
 		w
-		and (clientEntries >= settings.maxBatchSize or w.len + clientValueBytes + valueBytes > settings.maxPayloadSize)
+		and (
+			(settings.maxBatchSize > 0 and clientEntries >= settings.maxBatchSize)
+			or w.len + clientValueBytes + valueBytes > settings.maxPayloadSize
+		)
 	then
 		closeClientBatch()
 		w = nil
@@ -345,7 +348,8 @@ local function writeRequest(actionName: string, reqId: number, payload: unknown)
 	if typed and known and known.hash ~= typed.hash then
 		return "schema_mismatch"
 	end
-	local w = clientEntry(#actionName + if typed then 0 else sizeOf(payload))
+	local valueBytes = #actionName + if typed then 0 else sizeOf(payload)
+	local w = clientEntry(valueBytes)
 	local len, valueCount = w.len, #w.values
 	w:u8(KIND_REQUEST)
 	if known then
@@ -368,6 +372,11 @@ local function writeRequest(actionName: string, reqId: number, payload: unknown)
 			w.values[i] = nil
 		end
 		clientEntries -= 1
+		clientValueBytes -= valueBytes
+		if clientEntries == 0 then
+			clientBatch = nil
+			recycle(w)
+		end
 	end
 	return err
 end
@@ -392,7 +401,7 @@ local function dispatch(name: unknown, payload: unknown)
 	end
 end
 
-type InboundBatch = { reader: Reader, frame: number, broadcast: boolean, applied: number }
+type InboundBatch = { reader: Reader, frame: number, broadcast: boolean, applied: number, giveUp: boolean? }
 
 local inbound: { InboundBatch } = {}
 local applyEntries: (batch: InboundBatch, limit: number) -> boolean
@@ -411,6 +420,8 @@ local function warnSkipped(name: string, reason: string)
 	warnedSkips[key] = true
 	if reason == codec.MISSING_INSTANCE then
 		warn(`[RivueRemote] dropped '{name}' entries whose Instance didn't replicate to this client`)
+	elseif reason == codec.MALFORMED then
+		warn(`[RivueRemote] dropped '{name}' entries that don't match its schema`)
 	else
 		warn(`[RivueRemote] '{name}' schema differs between server and client, so its entries are dropped`)
 	end
@@ -435,7 +446,13 @@ local function applyEntry(batch: InboundBatch, r: Reader): boolean
 		if batch.broadcast then
 			error(codec.MALFORMED, 0)
 		end
-		return shared ~= nil and applyEntries(shared, upTo)
+		if shared then
+			return applyEntries(shared, upTo)
+		elseif batch.giveUp then
+			batch.giveUp = false
+			return true
+		end
+		return false
 	elseif kind == KIND_RESPONSE then
 		local reqId = r:varint()
 		local ok = r:u8() == 1
@@ -515,14 +532,23 @@ local function applyBatch(batch: InboundBatch): boolean
 	return applyEntries(batch, math.huge)
 end
 
---- a batch waiting on an id that never shows up is dropped, so one bad entry can't stall the client
-local function holdFor(batch: InboundBatch, id: number)
+--- a batch waiting on an id that never shows up is dropped, and one waiting on a broadcast that never
+--- shows up skips it, so nothing can stall the client for good
+local function holdFor(batch: InboundBatch, id: number?)
 	if holdTimer then
 		return
 	end
 	holdTimer = task.delay(HOLD_TIMEOUT, function()
 		holdTimer = nil
-		if inbound[1] == batch then
+		if inbound[1] ~= batch then
+			return
+		end
+		if not id then
+			batch.giveUp = true
+			drain()
+			return
+		end
+		do
 			if not warnedIds[id] then
 				warnedIds[id] = true
 				warn(`[RivueRemote] dropped events waiting for id {id}`)
@@ -541,10 +567,7 @@ drain = function()
 		if not ok then
 			warn(`[RivueRemote] dropped a malformed batch from the server: {finished}`)
 		elseif not finished then
-			local held = waitingOnId
-			if held then
-				holdFor(inbound[1], held)
-			end
+			holdFor(inbound[1], waitingOnId)
 			return
 		end
 		table.remove(inbound, 1)
@@ -687,6 +710,7 @@ local frame = 0
 local actionIds: { [string]: number } = {}
 local actionsById: { [number]: IdEntry } = {}
 local nameIds: { [string]: number } = {}
+local nameHashes: { [number]: number } = {}
 local nextActionId = 0
 local nextNameId = 0
 
@@ -707,13 +731,19 @@ local function actionId(name: string, hash: number): number
 	return assigned
 end
 
+--- a schema declared after the name was first used still wins, since untyped and state entries ignore the hash
 local function nameId(name: string, hash: number): number
 	local id = nameIds[name]
 	if id then
+		if hash ~= 0 and nameHashes[id] ~= hash then
+			nameHashes[id] = hash
+			getEventsEvent():SetAttribute(`e{id}`, `{name}#{hash}`)
+		end
 		return id
 	end
 	nextNameId += 1
 	nameIds[name] = nextNameId
+	nameHashes[nextNameId] = hash
 	getEventsEvent():SetAttribute(`e{nextNameId}`, `{name}#{hash}`)
 	return nextNameId
 end
@@ -815,8 +845,22 @@ local function writeEvent(w: Writer, name: string, payload: unknown): string?
 	return err
 end
 
+--- a send that fails leaves the player's batch as it was, marker included
 local function enqueue(player: Player, name: string, payload: unknown): string?
-	return writeEvent(outboxFor(player), name, payload)
+	local existing = outbox[player]
+	local len = if existing then existing.len else HEADER_SIZE
+	local marked = markedUpTo[player]
+	local w = outboxFor(player)
+	local err = writeEvent(w, name, payload)
+	if err then
+		w.len = len
+		markedUpTo[player] = marked
+		if not existing then
+			outbox[player] = nil
+			recycle(w)
+		end
+	end
+	return err
 end
 
 --- a nil player means everyone, through this frame's broadcast batch
@@ -891,6 +935,11 @@ local function sendAll(name: string, payload: unknown, options: SendOptions?): s
 	local packErr = writeEvent(broadcastEntry(), name, payload)
 	if packErr then
 		broadcastCount -= 1
+		local shared = broadcastBatch
+		if broadcastCount == 0 and shared then
+			broadcastBatch = nil
+			recycle(shared)
+		end
 		warn(`[RivueRemote] sendAll("{name}") wasn't sent: {packErr}`)
 	end
 	return packErr
@@ -917,7 +966,8 @@ local function isSideArray(value: unknown): boolean
 	return value == nil or value == false or type(value) == "table"
 end
 
---- reads a whole client batch up front, so a bad entry anywhere drops the batch before anything runs
+--- reads a whole client batch up front, so a broken batch, or side arrays carrying more than its
+--- entries use, is dropped before anything runs
 local function decodeRequests(buf: unknown, values: unknown, instances: unknown): ({ InboundRequest }?, string?)
 	if typeof(buf) ~= "buffer" or not isSideArray(values) or not isSideArray(instances) then
 		return nil, "malformed"
@@ -938,7 +988,7 @@ local function decodeRequests(buf: unknown, values: unknown, instances: unknown)
 	local entries: { InboundRequest } = {}
 	local ok, err = pcall(function()
 		while not r:done() do
-			if #entries >= settings.maxBatchSize then
+			if settings.maxBatchSize > 0 and #entries >= settings.maxBatchSize then
 				error("batch_too_large", 0)
 			end
 			if r:u8() ~= KIND_REQUEST then
@@ -961,6 +1011,9 @@ local function decodeRequests(buf: unknown, values: unknown, instances: unknown)
 			else
 				error(codec.MALFORMED, 0)
 			end
+		end
+		if r.valueAt ~= #r.values or r.instanceAt ~= #r.instances then
+			error(codec.MALFORMED, 0)
 		end
 	end)
 	if not ok then

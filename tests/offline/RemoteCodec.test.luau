@@ -130,6 +130,18 @@ local function runTests()
 		local exactCf = roundTrip("CFrame", cf)
 		assertEquals(exactCf.Position, cf.Position, "CFrame keeps its f32 position")
 		assertTrue(angleBetween(exactCf, cf) <= 0.004, "and its rotation within 0.004 degrees")
+
+		local edges = {
+			CFrame.new(1, 2, 3),
+			CFrame.fromAxisAngle(Vector3.new(1, 0, 0), math.pi),
+			CFrame.fromAxisAngle(Vector3.new(0, 1, 0), math.pi),
+			CFrame.fromAxisAngle(Vector3.new(0, 0, 1), math.pi),
+			CFrame.fromAxisAngle(Vector3.new(1, 1, 0), math.pi),
+			CFrame.fromAxisAngle(Vector3.new(0, 1, 0), 1e-7),
+		}
+		for i, edge in edges do
+			assertTrue(angleBetween(roundTrip("CFrame", edge), edge) <= 0.004, `edge rotation {i} round-trips`)
+		end
 	end
 
 	print("Test 2: widths follow the range")

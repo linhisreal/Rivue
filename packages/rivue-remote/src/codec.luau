@@ -525,6 +525,24 @@ local function vectorNode(kind: string, axis: Node): Node
 	}
 end
 
+--- read from the rotation matrix, which has no special cases at zero or half-turn rotations
+local function quaternionOf(cf: CFrame): (number, number, number, number)
+	local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = cf:GetComponents()
+	local trace = r00 + r11 + r22
+	if trace > 0 then
+		local s = math.sqrt(trace + 1) * 2
+		return (r21 - r12) / s, (r02 - r20) / s, (r10 - r01) / s, s / 4
+	elseif r00 > r11 and r00 > r22 then
+		local s = math.sqrt(1 + r00 - r11 - r22) * 2
+		return s / 4, (r01 + r10) / s, (r02 + r20) / s, (r21 - r12) / s
+	elseif r11 > r22 then
+		local s = math.sqrt(1 + r11 - r00 - r22) * 2
+		return (r01 + r10) / s, s / 4, (r12 + r21) / s, (r02 - r20) / s
+	end
+	local s = math.sqrt(1 + r22 - r00 - r11) * 2
+	return (r02 + r20) / s, (r12 + r21) / s, s / 4, (r10 - r01) / s
+end
+
 --- the rotation is a quaternion with its largest part left out and rebuilt, the "smallest three" trick
 local function cframeNode(axis: Node): Node
 	return {
@@ -539,9 +557,7 @@ local function cframeNode(axis: Node): Node
 			if err then
 				return err
 			end
-			local rotationAxis, angle = cf:ToAxisAngle()
-			local s = math.sin(angle / 2)
-			local x, y, z, w = rotationAxis.X * s, rotationAxis.Y * s, rotationAxis.Z * s, math.cos(angle / 2)
+			local x, y, z, w = quaternionOf(cf)
 			if not (isFiniteNumber(x) and isFiniteNumber(y) and isFiniteNumber(z) and isFiniteNumber(w)) then
 				return OUT_OF_RANGE
 			end
@@ -897,7 +913,8 @@ local function packFramed(w: Writer, c: Codec, value: any): string?
 	return nil
 end
 
---- with no codec, or an Instance that didn't replicate, the payload is skipped and the reason returned
+--- a payload that can't be read (no codec, an Instance that didn't replicate, bytes outside the schema)
+--- is skipped and the reason returned; only a frame that doesn't fit the batch fails the whole read
 local function unpackFramed(r: Reader, c: Codec?): (any, string?)
 	local length = Reader.varint(r)
 	local sides = Reader.varint(r)
@@ -922,13 +939,10 @@ local function unpackFramed(r: Reader, c: Codec?): (any, string?)
 	local ok, value = pcall(c.unpack, r)
 	r.limit = limit
 	if not ok then
-		if value == MISSING_INSTANCE then
-			return skip(MISSING_INSTANCE)
-		end
-		error(MALFORMED, 0)
+		return skip(if value == MISSING_INSTANCE then MISSING_INSTANCE else MALFORMED)
 	end
 	if r.at ~= finish or r.valueAt ~= valueStart + valueCount or r.instanceAt ~= instanceStart + instanceCount then
-		error(MALFORMED, 0)
+		return skip(MALFORMED)
 	end
 	return value, nil
 end

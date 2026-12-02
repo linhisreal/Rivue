@@ -101,11 +101,15 @@ local function publicView(entry: ServerState, value: any): any
 	return view
 end
 
---- top-level keys that changed or disappeared, or nil when nothing did
+--- top-level keys that changed or disappeared, or nil when nothing did; remotes drop sparse number
+--- keys, so a change to anything but a string key is sent as the full value instead
 local function diff(old: { [any]: any }, new: { [any]: any }): any
 	local changed, removed = {}, {}
 	local any = false
 	for key, item in new do
+		if type(key) ~= "string" and not deepEqual(old[key], item) then
+			return nil
+		end
 		if not deepEqual(old[key], item) then
 			changed[key] = item
 			any = true
@@ -113,6 +117,9 @@ local function diff(old: { [any]: any }, new: { [any]: any }): any
 	end
 	for key in old do
 		if new[key] == nil then
+			if type(key) ~= "string" then
+				return nil
+			end
 			table.insert(removed, key)
 			any = true
 		end
@@ -161,7 +168,8 @@ end
 
 local syncRegistered = false
 
---- each player's snapshot is recorded as what they last saw, so later deltas start from it
+--- a player who sees the shared value keeps following the shared deltas; anyone else is recorded
+--- with what they were sent, so their next delta starts from it
 local function registerSync()
 	if syncRegistered or handlers[STATE_SYNC] then
 		return
@@ -171,8 +179,16 @@ local function registerSync()
 		local snapshot = {}
 		for stateName, entry in serverStates do
 			local view = publicView(entry, effectiveValue(entry, player))
-			entry.sentTo[player] = { value = view, version = entry.version }
-			snapshot[stateName] = { value = view, version = entry.version }
+			if
+				entry.perPlayer[player] == nil
+				and entry.sentTo[player] == nil
+				and deepEqual(view, entry.shared.value)
+			then
+				snapshot[stateName] = { value = view, version = entry.shared.version }
+			else
+				entry.sentTo[player] = { value = view, version = entry.version }
+				snapshot[stateName] = { value = view, version = entry.version }
+			end
 		end
 		return snapshot
 	end, { maxPerSecond = 2 })
@@ -241,6 +257,9 @@ local function create<T>(name: string, initial: T, options: StateOptions?): Stat
 			local err = check(value)
 			if err then
 				return err
+			end
+			if not table.find(Players:GetPlayers(), player) then
+				return nil
 			end
 			entry.perPlayer[player] = value
 			publish(entry, name, player, effectiveValue(entry, player))

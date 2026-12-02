@@ -342,6 +342,69 @@ local function runTests()
 		assertEquals(heard, "b", "and so does onState")
 	end
 
+	print("Test 13: array states stay in sync")
+	do
+		local arr: any
+		asServer(function()
+			arr = Remote.state("state:arr", { 10, 20, 30 })
+		end)
+		task.wait(0.05)
+		asServer(function()
+			arr.set({ 10, 25, 30 })
+		end)
+		task.wait(0.05)
+		asServer(function()
+			arr.set({ 10, 26, 30 })
+		end)
+		task.wait(0.05)
+		local value = Remote.getState("state:arr")
+		assertTrue(value[2] == 26 and value[1] == 10 and value[3] == 30, `the client has every change (got {value[2]})`)
+	end
+
+	print("Test 14: setFor on a player who left is ignored")
+	do
+		local s: any
+		local gone = Instance.new("Player") :: any
+		asServer(function()
+			s = Remote.state("state:left", { n = 1 })
+			s.setFor(gone, { n = 5 })
+		end)
+		assertEquals(s.get(gone).n, 1, "the departed player keeps no override")
+		local deltas = 0
+		local spy = eventsEvent.OnClientEvent:Connect(function(buf, values)
+			deltas += #deltasIn(buf, values)
+		end)
+		task.wait(0.05)
+		deltas = 0
+		asServer(function()
+			s.set({ n = 2 })
+		end)
+		task.wait(0.05)
+		spy:Disconnect()
+		assertEquals(Remote.getState("state:left").n, 2, "and set still reaches everyone")
+	end
+
+	print("Test 15: a join doesn't turn the next set into a full resend")
+	do
+		local j: any
+		asServer(function()
+			j = Remote.state("state:join", { a = 1, b = 2 })
+		end)
+		task.wait(1.1)
+		Remote.request("__rivueStateSync", nil, 2)
+		local deltas = 0
+		local spy = eventsEvent.OnClientEvent:Connect(function(buf, values)
+			deltas += #deltasIn(buf, values)
+		end)
+		asServer(function()
+			j.set({ a = 1, b = 3 })
+		end)
+		task.wait(0.05)
+		spy:Disconnect()
+		assertEquals(deltas, 1, "the set after a sync is still a delta")
+		assertEquals(Remote.getState("state:join").b, 3, "and applies")
+	end
+
 	print("\n========== REMOTE STATE TESTS COMPLETE ==========\n")
 end
 

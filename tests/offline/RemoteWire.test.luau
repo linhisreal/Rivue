@@ -636,7 +636,9 @@ local function runTests()
 		end)
 		task.wait(0.05)
 		assertEquals(heard, 1, "a matching schema is heard")
-		wire._setClientHashForTest("wire:mm", 1)
+		local mmId = wire.nameId("wire:mm", codec.compile({ n = "integer 0..9" }).hash)
+		eventsEvent:SetAttribute(`e{mmId}`, "wire:mm#1")
+		task.wait(0.05)
 		asServer(function()
 			Mm.sendAll({ n = 2 })
 		end)
@@ -687,9 +689,18 @@ local function runTests()
 		w:varint(5)
 		w:u8(1)
 		codec.packFramed(w, wide, { id = "sword", amount = 200 })
+		w:u8(KIND_REQUEST)
+		w:varint(0)
+		table.insert(w.values, "wire:buy")
+		w:varint(0)
+		w:u8(1)
+		codec.packFramed(w, wide, { id = "shield", amount = 3 })
+		seen = nil
 		requestEvent:FireServer(w:finish(), w.values)
 		task.wait(0.05)
-		assertTrue(table.find(reports, "malformed") ~= nil, "a raw payload outside the server's schema is malformed")
+		assertTrue(table.find(reports, "invalid_payload") ~= nil, "a payload outside the server's schema is refused")
+		assertTrue(table.find(reports, "malformed") == nil, "without calling the whole batch malformed")
+		assertTrue(seen and seen.id == "shield", "and the next entry in the batch still runs")
 	end
 
 	print("Test 26: instances keep their location check")
@@ -846,6 +857,121 @@ local function runTests()
 		end)
 		task.wait(0.05)
 		assertTrue(payload.a == 1 and payload.b.c == 2, "the caller's table keeps its fields")
+	end
+
+	print("Test 33: maxBatchSize 0 turns the cap off")
+	do
+		Remote.configure({ maxBatchSize = 0 })
+		local data, err = Remote.request("wire:double", 4, 2)
+		Remote.configure({ maxBatchSize = 64 })
+		assertEquals(err, nil, "requests still go through")
+		assertEquals(data, 8, "and get their answer")
+	end
+
+	print("Test 34: a missing broadcast doesn't stall the client")
+	do
+		local got = {}
+		local conn = Remote.on("wire:stall", function(value)
+			table.insert(got, value)
+		end)
+		local function batch(frameNumber: number, build: (any) -> ())
+			local w = codec.writer()
+			w:u16(frameNumber)
+			w:u8(0)
+			build(w)
+			eventsEvent:FireClient(me, w:finish(), w.values)
+		end
+		local function event(w: any, value: string)
+			w:u8(9)
+			table.insert(w.values, "wire:stall")
+			w:valueSlot(value)
+		end
+		batch(61000, function(w)
+			event(w, "a")
+			w:u8(8)
+			w:varint(1)
+			event(w, "b")
+		end)
+		batch(61001, function(w)
+			event(w, "c")
+		end)
+		task.wait(5.2)
+		conn:Disconnect()
+		assertEquals(table.concat(got, ","), "a,b,c", "after the wait the rest of the queue still applies")
+	end
+
+	print("Test 35: a name used untyped first still gets its schema")
+	do
+		asServer(function()
+			Remote.sendAll("wire:late-typed", 1)
+		end)
+		task.wait(0.05)
+		local Late = (Remote :: any).event("wire:late-typed", { n = "integer 0..9" })
+		local got: any = nil
+		local conn = Late.on(function(value)
+			got = value
+		end)
+		asServer(function()
+			Late.sendAll({ n = 4 })
+		end)
+		task.wait(0.05)
+		conn:Disconnect()
+		assertTrue(got ~= nil and got.n == 4, "the typed event arrives")
+	end
+
+	print("Test 36: unused side-array entries are malformed")
+	do
+		task.wait(1.1)
+		table.clear(reports)
+		local w = codec.writer()
+		w:reserve(3)
+		w:u8(KIND_REQUEST)
+		w:varint(0)
+		table.insert(w.values, "wire:buy")
+		w:varint(0)
+		w:u8(0)
+		w:valueSlot(1)
+		table.insert(w.values, string.rep("x", 100))
+		requestEvent:FireServer(w:finish(), w.values)
+		task.wait(0.05)
+		assertTrue(table.find(reports, "malformed") ~= nil, "extra values nothing points to are refused")
+	end
+
+	print("Test 37: failed packs leave nothing behind")
+	do
+		local Bad = (Remote :: any).action("wire:bad", { payload = "integer 0..9" })
+		local Ping = (Remote :: any).event("wire:ping", "integer 0..9")
+		asServer(function()
+			Bad.handle(function()
+				return true
+			end)
+		end)
+		task.wait(0.05)
+		local toServer = 0
+		local serverConn = requestEvent.OnServerEvent:Connect(function()
+			toServer += 1
+		end)
+		assertEquals(Bad.fire(50), "out_of_range", "a request that won't pack is refused")
+		task.wait(0.05)
+		serverConn:Disconnect()
+		assertEquals(toServer, 0, "and no empty batch goes to the server")
+
+		local toClient = 0
+		local clientConn = eventsEvent.OnClientEvent:Connect(function()
+			toClient += 1
+		end)
+		asServer(function()
+			Ping.send(me, 50)
+		end)
+		task.wait(0.05)
+		assertEquals(toClient, 0, "a send that won't pack fires nothing")
+		asServer(function()
+			Remote.sendAll("wire:ping-plain", 1)
+			Ping.send(me, 50)
+		end)
+		task.wait(0.05)
+		clientConn:Disconnect()
+		assertEquals(toClient, 1, "and leaves no stray marker batch beside a broadcast")
 	end
 
 	print("\n========== REMOTE WIRE TESTS COMPLETE ==========\n")

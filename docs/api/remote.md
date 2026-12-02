@@ -240,6 +240,10 @@ the server. `on` runs on the client. Calling `Remote.event` again with the same 
 the same event, and a different schema for that name errors.
 
 > [!NOTE]
+> Every event and state name gets a small id for the life of the server, so use fixed names like
+> `"combat:hit"`, not names built from a player or match id. Put that id in the payload instead.
+
+> [!NOTE]
 > A value that doesn't fit its schema isn't sent: `send` returns `"out_of_range"` or `"invalid"`
 > and warns. If the server and a client disagree on a schema, that client drops the event and
 > warns once.
@@ -609,7 +613,7 @@ function Remote.configure(config: RemoteConfig)
 | `config.maxBatchSize` | `number` | `64` | requests in one batch from a client; a bigger batch is dropped whole |
 
 > [!NOTE]
-> `0` turns off `maxRequestsPerSecond`, `maxBytesPerSecond` and `maxConcurrentRequests`. An unknown
+> `0` turns off `maxRequestsPerSecond`, `maxBytesPerSecond`, `maxConcurrentRequests` and `maxBatchSize`. An unknown
 > setting, or a value below 0, errors. Clients send their requests together at most 60 times a
 > second and split them to stay under `maxBatchSize` and `maxPayloadSize`, so normal play never
 > hits these limits.
