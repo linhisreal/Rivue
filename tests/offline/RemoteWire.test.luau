@@ -974,6 +974,52 @@ local function runTests()
 		assertEquals(toClient, 1, "and leaves no stray marker batch beside a broadcast")
 	end
 
+	print("Test 38: refused typed sends leave the frame as if never made")
+	do
+		local Tick = (Remote :: any).event("wire:tick", "integer 0..9")
+		local heard: { number } = {}
+		local sizes: { number } = {}
+		local conn = Tick.on(function(n)
+			table.insert(heard, n)
+		end)
+		local spy = eventsEvent.OnClientEvent:Connect(function(buf)
+			table.insert(sizes, buffer.len(buf))
+		end)
+		local errs: { any } = {}
+		asServer(function()
+			Tick.send(me, 1)
+			table.insert(errs, Tick.send(me, 50))
+			Tick.sendAll(2)
+			table.insert(errs, Tick.sendAll(50))
+			Tick.send(me, 3)
+		end)
+		task.wait(0.05)
+		local refusedSizes = table.clone(sizes)
+		table.clear(sizes)
+		asServer(function()
+			Tick.send(me, 1)
+			Tick.sendAll(2)
+			Tick.send(me, 3)
+		end)
+		task.wait(0.05)
+		spy:Disconnect()
+		conn:Disconnect()
+		assertEquals(errs[1], "out_of_range", "a refused send returns its error")
+		assertEquals(errs[2], "out_of_range", "a refused sendAll returns its error")
+		assertEquals(table.concat(heard, ","), "1,2,3,1,2,3", "only the good values arrive, in order")
+		assertEquals(
+			table.concat(refusedSizes, ","),
+			table.concat(sizes, ","),
+			"the batches match a frame without them"
+		)
+
+		local ok, err = pcall(Tick.sendAll, 1)
+		assertEquals(ok, false, "sendAll off the server errors")
+		assertTrue(string.find(tostring(err), "sendAll() runs on the server", 1, true) ~= nil, tostring(err))
+		ok, err = pcall(Tick.send, me, 1)
+		assertTrue(not ok and string.find(tostring(err), "send() runs on the server", 1, true) ~= nil, tostring(err))
+	end
+
 	print("\n========== REMOTE WIRE TESTS COMPLETE ==========\n")
 end
 

@@ -240,7 +240,9 @@ local function flushClient()
 	end
 end
 
---- the client sends at most once per 1/60 s, since firing faster can stall the server's network
+--- the client sends at most once per 1/60 s, since firing faster can stall the server's network, and
+--- client-to-server messages share one rate limit per remote type
+--- (https://create.roblox.com/docs/scripting/events/remote#throttling-and-size-limits)
 local function clientTick(dt: number)
 	sinceClientFlush += dt
 	if sinceClientFlush >= FLUSH_INTERVAL - 1e-9 and (clientBatch or #readyBatches > 0) then
@@ -847,23 +849,24 @@ local function broadcastEntry(): Writer
 	return w :: Writer
 end
 
-local function writeEvent(w: Writer, name: string, payload: unknown, typed: Codec?): string?
+--- id, when given, is the typed event's id already looked up
+local function writeEvent(w: Writer, name: string, payload: unknown, typed: Codec?, id: number?): string?
 	if not typed then
-		local id = wire.nameId(name, 0)
+		local untypedId = wire.nameId(name, 0)
 		w:u8(KIND_EVENT)
-		w:varint(id)
+		w:varint(untypedId)
 		w:valueSlot(payload)
 		return nil
 	end
-	return codec.packEvent(w, KIND_TYPED_EVENT, wire.nameId(name, typed.hash), typed, payload)
+	return codec.packEvent(w, KIND_TYPED_EVENT, id or wire.nameId(name, typed.hash), typed, payload)
 end
 
-local function enqueue(player: Player, name: string, payload: unknown, typed: Codec?): string?
+local function enqueue(player: Player, name: string, payload: unknown, typed: Codec?, id: number?): string?
 	local existing = outbox[player]
 	local len = if existing then existing.len else HEADER_SIZE
 	local marked = markedUpTo[player]
 	local w = outboxFor(player)
-	local err = writeEvent(w, name, payload, typed)
+	local err = writeEvent(w, name, payload, typed, id)
 	if err then
 		w.len = len
 		markedUpTo[player] = marked
@@ -933,6 +936,17 @@ function wire.send(player: Player, name: string, payload: unknown, options: Send
 	return packErr
 end
 
+--- takes back the entry broadcastEntry() counted; packEvent left no bytes behind
+local function refuseBroadcast(name: string, err: string)
+	broadcastCount -= 1
+	local shared = broadcastBatch
+	if broadcastCount == 0 and shared then
+		broadcastBatch = nil
+		recycle(shared)
+	end
+	warn(`[RivueRemote] sendAll("{name}") wasn't sent: {err}`)
+end
+
 function wire.sendAll(name: string, payload: unknown, options: SendOptions?): string?
 	local err, typed = checkSend("sendAll", name, payload)
 	if err then
@@ -944,15 +958,49 @@ function wire.sendAll(name: string, payload: unknown, options: SendOptions?): st
 	end
 	local packErr = writeEvent(broadcastEntry(), name, payload, typed)
 	if packErr then
-		broadcastCount -= 1
-		local shared = broadcastBatch
-		if broadcastCount == 0 and shared then
-			broadcastBatch = nil
-			recycle(shared)
-		end
-		warn(`[RivueRemote] sendAll("{name}") wasn't sent: {packErr}`)
+		refuseBroadcast(name, packErr)
 	end
 	return packErr
+end
+
+--- send and sendAll for one typed event: the same checks, errors and rollback as wire.send and wire.sendAll,
+--- minus the lookups a cold first send per frame pays for
+--- the id is looked up once and again only if the event's codec is swapped, which only a test hook does
+function wire.typedSender(name: string): ((player: Player, value: any) -> string?, (value: any) -> string?)
+	local id, idCodec = 0, nil :: Codec?
+	local function send(player: Player, value: any): string?
+		if not RunService:IsServer() then
+			error("[RivueRemote] send() runs on the server", 2)
+		elseif #name == 0 then
+			error("[RivueRemote] send() needs an event name", 2)
+		end
+		local typed = eventCodecs[name]
+		if typed ~= idCodec then
+			id, idCodec = wire.nameId(name, typed.hash), typed
+		end
+		local err = enqueue(player, name, value, typed, id)
+		if err then
+			warn(`[RivueRemote] send("{name}") wasn't sent: {err}`)
+		end
+		return err
+	end
+	local function sendAll(value: any): string?
+		if not RunService:IsServer() then
+			error("[RivueRemote] sendAll() runs on the server", 2)
+		elseif #name == 0 then
+			error("[RivueRemote] sendAll() needs an event name", 2)
+		end
+		local typed = eventCodecs[name]
+		if typed ~= idCodec then
+			id, idCodec = wire.nameId(name, typed.hash), typed
+		end
+		local err = codec.packEvent(broadcastEntry(), KIND_TYPED_EVENT, id, typed, value)
+		if err then
+			refuseBroadcast(name, err)
+		end
+		return err
+	end
+	return send, sendAll
 end
 
 local function ignore() end
@@ -965,7 +1013,8 @@ function wire.setupServer(): ()
 		return
 	end
 	listening = true
-	-- fires to a remote with no server listener get queued, so exploiters could fill that queue up
+	-- fires to a remote with no server listener get queued until one connects, so exploiters could
+	-- fill that queue up (https://create.roblox.com/docs/scripting/events/remote)
 	getEventsEvent().OnServerEvent:Connect(ignore)
 	getUnreliableEvent().OnServerEvent:Connect(ignore)
 end

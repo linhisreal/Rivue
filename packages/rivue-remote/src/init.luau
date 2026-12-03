@@ -59,19 +59,26 @@ export type Event<T> = {
 local events: { [string]: any } = {}
 
 function Remote.event<T>(name: string, schema: any?): Event<T>
-	wire.declareEvent(name, schema)
+	local typed = wire.declareEvent(name, schema)
 	local existing = events[name]
 	if existing then
 		return existing
 	end
-	local event = table.freeze({
-		name = name,
+	local send, sendAll
+	if typed then
+		send, sendAll = wire.typedSender(name)
+	else
 		send = function(player: Player, value: T): string?
 			return wire.send(player, name, value)
-		end,
+		end
 		sendAll = function(value: T): string?
 			return wire.sendAll(name, value)
-		end,
+		end
+	end
+	local event = table.freeze({
+		name = name,
+		send = send,
+		sendAll = sendAll,
 		on = function(fn: (value: T) -> ()): Connection
 			return wire.on(name, fn)
 		end,
