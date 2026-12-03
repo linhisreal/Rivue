@@ -19,12 +19,12 @@ local validatePayload = validate.validatePayload
 local subscribe = wire.subscribe
 local register = server.register
 local handlers = server.handlers
+local KIND_FULL = wire.KIND_STATE_FULL
+local KIND_DELTA = wire.KIND_STATE_DELTA
+local KIND_REMOVED = wire.KIND_STATE_REMOVED
 
 type Connection = wire.Connection
 
-const KIND_FULL = 5
-const KIND_DELTA = 6
-const KIND_REMOVED = 7
 const RESYNC_RETRY = 1
 
 local state = {}
@@ -90,7 +90,7 @@ local function deepEqual(a: any, b: any): boolean
 	return true
 end
 
---- what clients may see: a copy taken at write time, so later changes to the caller's table don't leak
+--- a copy taken at write time; later changes to the caller's table don't reach clients
 local function publicView(entry: ServerState, value: any): any
 	local privateKeys = entry.privateKeys
 	if not privateKeys or type(value) ~= "table" then
@@ -105,8 +105,10 @@ local function publicView(entry: ServerState, value: any): any
 	return view
 end
 
---- top-level keys that changed or disappeared, or nil when nothing did; remotes drop sparse number
---- keys, so a change to anything but a string key is sent as the full value instead
+--- remotes drop sparse number keys, so a change to anything but a string key is sent as the full value
+--- (https://create.roblox.com/docs/scripting/events/remote#argument-limitations)
+--- only the top level is diffed:
+---   { coins = 10, items = t } -> { coins = 12, items = t }  sends  { changed = { coins = 12 }, removed = false }
 local function diff(old: { [any]: any }, new: { [any]: any }): any
 	local changed, removed = {}, {}
 	local any = false
@@ -146,7 +148,6 @@ local function isStringKeyed(value: any): boolean
 	return true
 end
 
---- what each top-level key adds to the payload size, so a later set only measures the keys it changes
 local function sizesOf(view: any): { [string]: number }?
 	if not isStringKeyed(view) then
 		return nil
@@ -159,7 +160,6 @@ local function sizesOf(view: any): { [string]: number }?
 	return sizes
 end
 
---- sends only what the audience hasn't seen, and nothing at all when its public view didn't change
 local function publish(entry: ServerState, name: string, player: Player?, value: any)
 	local view = publicView(entry, value)
 	if player == nil and next(entry.sentTo) ~= nil then
@@ -189,6 +189,8 @@ local function publish(entry: ServerState, name: string, player: Player?, value:
 		entry.shared = sent
 		entry.sizes = sizesOf(view)
 	end
+	-- a delta carries the version it was made from as its base; a client holding any other version
+	-- throws it away and asks for a full snapshot instead
 	local delta = if type(previous.value) == "table" and type(view) == "table" then diff(previous.value, view) else nil
 	if delta then
 		wire.queueState(player, KIND_DELTA, name, entry.version, previous.version, delta)
@@ -197,9 +199,6 @@ local function publish(entry: ServerState, name: string, player: Player?, value:
 	end
 end
 
---- one pass over a keyed value: unchanged keys keep their copy and size, changed keys alone are copied and
---- sent, to everyone or only to `followers`; private keys are checked each time but never copied or sent,
---- and nothing is sent or kept when a key is refused
 local function publishKeys(
 	entry: ServerState,
 	name: string,
@@ -275,7 +274,6 @@ local function publishKeys(
 	return nil, true
 end
 
---- a player sent their own value moves back onto the shared one with a delta from what they have
 local function rejoinShared(entry: ServerState, name: string, player: Player)
 	local sent = entry.sentTo[player]
 	entry.sentTo[player] = nil
@@ -284,8 +282,6 @@ local function rejoinShared(entry: ServerState, name: string, player: Player)
 	wire.queueState(player, KIND_DELTA, name, entry.shared.version, sent.version, delta)
 end
 
---- keyed values go through the one-pass path; players with an override are left alone, and anyone
---- holding their own copy rejoins the shared value once it moves past them
 local function setKeyed(entry: ServerState, name: string, value: { [string]: any }): string?
 	if next(entry.perPlayer) == nil and next(entry.sentTo) == nil then
 		return (publishKeys(entry, name, value))
@@ -314,7 +310,7 @@ end
 local syncRegistered = false
 
 --- a player who sees the shared value keeps following the shared deltas; anyone else is recorded
---- with what they were sent, so their next delta starts from it
+--- with what they were sent, and their next delta starts from that
 local function registerSync()
 	if syncRegistered or handlers[STATE_SYNC] then
 		return
@@ -345,7 +341,7 @@ local function registerSync()
 	end)
 end
 
-local function create<T>(name: string, initial: T, options: StateOptions?): State<T>
+function state.create<T>(name: string, initial: T, options: StateOptions?): State<T>
 	assert(RunService:IsServer(), "[RivueRemote] Remote.state() runs on the server")
 	assert(serverStates[name] == nil, `[RivueRemote] There's already a state named '{name}'`)
 	local valid, validErr = validatePayload(initial)
@@ -372,10 +368,10 @@ local function create<T>(name: string, initial: T, options: StateOptions?): Stat
 	publish(entry, name, nil, initial)
 
 	local function check(value: unknown): string?
-		assert(not entry.destroyed, `[RivueRemote] state '{name}' was destroyed`)
+		assert(not entry.destroyed, `[RivueRemote] State '{name}' was destroyed`)
 		local ok, err = validatePayload(value)
 		if not ok then
-			warn(`[RivueRemote] state '{name}' wasn't set: {err}`)
+			warn(`[RivueRemote] State '{name}' wasn't set: {err}`)
 		end
 		return err
 	end
@@ -383,10 +379,10 @@ local function create<T>(name: string, initial: T, options: StateOptions?): Stat
 	return table.freeze({
 		set = function(value: T): string?
 			if isStringKeyed(value) and entry.sizes then
-				assert(not entry.destroyed, `[RivueRemote] state '{name}' was destroyed`)
+				assert(not entry.destroyed, `[RivueRemote] State '{name}' was destroyed`)
 				local err = setKeyed(entry, name, value :: any)
 				if err then
-					warn(`[RivueRemote] state '{name}' wasn't set: {err}`)
+					warn(`[RivueRemote] State '{name}' wasn't set: {err}`)
 					return err
 				end
 				entry.value = value
@@ -437,6 +433,7 @@ end
 type Cell = { value: any, version: number }
 
 local cells: { [string]: Cell } = {}
+-- weak values: a ref no component holds anymore is dropped, and the next useState makes a fresh one
 local refs: { [string]: any } = setmetatable({}, { __mode = "v" }) :: any
 local readonlyRefs: { [string]: any } = setmetatable({}, { __mode = "v" }) :: any
 local stateListeners: { [string]: { (value: any) -> () } } = {}
@@ -451,7 +448,6 @@ type Delta = { changed: { [string]: any }?, removed: { string }? }
 
 local mirrors: { [any]: Mirror } = setmetatable({}, { __mode = "k" }) :: any
 
---- writes only keys whose value differs, so UI reading the other keys doesn't re-run
 local function patchMirror(writable: { [string]: any }, value: { [string]: any }, delta: Delta?)
 	if delta then
 		local changed, removed = delta.changed, delta.removed
@@ -481,7 +477,6 @@ local function patchMirror(writable: { [string]: any }, value: { [string]: any }
 	end
 end
 
---- a keyed table keeps one read-only mirror per ref, updated key by key; anything else replaces the value
 local function updateRef(ref: any, value: any, delta: Delta?)
 	local mirror = mirrors[ref]
 	if not isStringKeyed(value) then
@@ -536,7 +531,6 @@ local function applySnapshot(snapshot: unknown)
 	end
 end
 
---- one reload at a time; a refused one is tried again a moment later
 local function resync()
 	if resyncRunning then
 		return
@@ -610,6 +604,7 @@ local function syncStates()
 		return
 	end
 	if stateLoading then
+		-- a sync is already running, so wait for it instead of asking the server twice
 		table.insert(stateLoading, coroutine.running())
 		coroutine.yield()
 		return
@@ -630,20 +625,19 @@ local function syncStates()
 	end
 end
 
-local function getState(name: string): any
+function state.getState(name: string): any
 	syncStates()
 	local entry = cells[name]
 	return if entry then entry.value else nil
 end
 
-local function onState(name: string, fn: (value: any) -> ()): Connection
+function state.onState(name: string, fn: (value: any) -> ()): Connection
 	local connection = subscribe(stateListeners, name, fn)
 	task.spawn(syncStates)
 	return connection
 end
 
---- without a default every caller shares one read-only ref; with one, each gets its own computed
-local function useState<T>(name: string, default: T?): { value: T }
+function state.useState<T>(name: string, default: T?): { value: T }
 	local Rivue = requireRivue("useState")
 	task.spawn(syncStates)
 	local ref = refs[name]
@@ -668,10 +662,5 @@ local function useState<T>(name: string, default: T?): { value: T }
 		return if value == nil then default else value
 	end)
 end
-
-state.create = create
-state.getState = getState
-state.onState = onState
-state.useState = useState
 
 return state

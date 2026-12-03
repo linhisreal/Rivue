@@ -29,7 +29,6 @@ export type RemoteRequest = {
 	id: number?,
 }
 
---- `data` comes straight from the network, so check its type before you use it
 export type RemoteResponse = {
 	id: number,
 	ok: boolean,
@@ -40,6 +39,7 @@ export type RemoteResponse = {
 local wire = {}
 
 const CLIENT_WAIT_TIMEOUT = 5
+const DEFAULT_REQUEST_TIMEOUT = 10
 const HEADER_SIZE = 3
 const POOL_LIMIT = 256
 const FLUSH_INTERVAL = 1 / 60
@@ -54,6 +54,10 @@ const KIND_MARKER = 8
 const KIND_NAMED_EVENT = 9
 const FLAG_BROADCAST = 1
 const HOLD_TIMEOUT = 5
+
+wire.KIND_STATE_FULL = KIND_STATE_FULL
+wire.KIND_STATE_DELTA = KIND_STATE_DELTA
+wire.KIND_STATE_REMOVED = KIND_STATE_REMOVED
 
 local function findOrCreate(parent: Instance, className: string, name: string): Instance
 	local existing = parent:FindFirstChild(name)
@@ -93,15 +97,14 @@ end
 
 local pool: { Writer } = {}
 
---- a batch starts with room for its frame number and flags, filled in when it's sent; fired batches
---- are reused, which keeps a new buffer and side arrays from being made every frame
+--- fired batches go back to a pool instead of making a new buffer and side arrays every frame
 local function newBatch(): Writer
 	local w: Writer = table.remove(pool) or codec.writer()
 	w:reserve(HEADER_SIZE)
 	return w
 end
 
---- cleared straight after its fire, so nothing a batch carried outlives the frame it was sent in
+--- cleared straight after its fire: nothing a batch carried outlives its frame
 local function recycle(w: Writer)
 	w:reset()
 	if #pool < POOL_LIMIT then
@@ -109,7 +112,7 @@ local function recycle(w: Writer)
 	end
 end
 
---- side arrays are only sent when they hold something, since every argument costs bytes
+--- empty side arrays aren't sent: every remote argument costs bytes
 local function fireBatch(w: Writer, event: RemoteEvent, player: Player?, toAll: boolean?)
 	local buf = w:finish()
 	local values: any = if #w.values > 0 then w.values else false
@@ -152,14 +155,14 @@ local function removeFrom<T>(list: { T }, item: T)
 	end
 end
 
-local function addWithRemover<T>(list: { T }, item: T): () -> ()
+function wire.addWithRemover<T>(list: { T }, item: T): () -> ()
 	table.insert(list, item)
 	return function()
 		removeFrom(list, item)
 	end
 end
 
-local function subscribe<T>(registry: { [string]: { T } }, name: string, fn: T): Connection
+function wire.subscribe<T>(registry: { [string]: { T } }, name: string, fn: T): Connection
 	local list = registry[name]
 	if not list then
 		list = {}
@@ -226,7 +229,6 @@ local function ensureTicking()
 	end
 end
 
---- a batch is closed before it passes maxBatchSize entries or maxPayloadSize bytes
 local function clientEntry(valueBytes: number): Writer
 	local w = clientBatch
 	if
@@ -320,20 +322,20 @@ local function declare(codecs: { [string]: Codec }, hashes: { [string]: number }
 	return codecs[name]
 end
 
---- declared from shared code, so the client and the server pack and read it with the same schema
-local function declareEvent(name: string, schema: any?): Codec?
+--- declare it from shared code; the client and the server then pack and read it with the same schema
+function wire.declareEvent(name: string, schema: any?): Codec?
 	return declare(eventCodecs, eventHashes, name, schema)
 end
 
-local function declareAction(name: string, schema: any?): Codec?
+function wire.declareAction(name: string, schema: any?): Codec?
 	return declare(actionCodecs, actionHashes, name, schema)
 end
 
-local function actionCodec(name: string): Codec?
+function wire.actionCodec(name: string): Codec?
 	return actionCodecs[name]
 end
 
---- typed payloads are checked while they're packed, so only untyped ones need the full scan
+--- only untyped payloads need the full scan; typed ones are checked while they're packed
 local function checkRequest(actionName: unknown, payload: unknown): string?
 	if type(actionName) == "string" and actionCodecs[actionName] then
 		return if #actionName > MAX_ACTION_LENGTH then "invalid_action_name" else nil
@@ -367,10 +369,7 @@ local function writeRequest(actionName: string, reqId: number, payload: unknown)
 	w:u8(1)
 	local err = codec.packFramed(w, typed, payload)
 	if err then
-		w.len = len
-		for i = #w.values, valueCount + 1, -1 do
-			w.values[i] = nil
-		end
+		w:rewind(len, valueCount, #w.instances)
 		clientEntries -= 1
 		clientValueBytes -= valueBytes
 		if clientEntries == 0 then
@@ -419,9 +418,9 @@ local function warnSkipped(name: string, reason: string)
 	end
 	warnedSkips[key] = true
 	if reason == codec.MISSING_INSTANCE then
-		warn(`[RivueRemote] dropped '{name}' entries whose Instance didn't replicate to this client`)
+		warn(`[RivueRemote] Dropped '{name}' entries whose Instance didn't replicate to this client`)
 	elseif reason == codec.MALFORMED then
-		warn(`[RivueRemote] dropped '{name}' entries that don't match its schema`)
+		warn(`[RivueRemote] Dropped '{name}' entries that don't match its schema`)
 	else
 		warn(`[RivueRemote] '{name}' schema differs between server and client, so its entries are dropped`)
 	end
@@ -437,7 +436,6 @@ local function broadcastFor(frameNumber: number): InboundBatch?
 	return nil
 end
 
---- false when the entry can't be applied yet; the caller rewinds to try it again later
 local function applyEntry(batch: InboundBatch, r: Reader): boolean
 	local kind = r:u8()
 	if kind == KIND_MARKER then
@@ -514,7 +512,6 @@ local function applyEntry(batch: InboundBatch, r: Reader): boolean
 	return true
 end
 
---- applies entries until the batch ends or `limit` have been applied in total
 applyEntries = function(batch: InboundBatch, limit: number): boolean
 	local r = batch.reader
 	while not r:done() and batch.applied < limit do
@@ -533,7 +530,7 @@ local function applyBatch(batch: InboundBatch): boolean
 end
 
 --- a batch waiting on an id that never shows up is dropped, and one waiting on a broadcast that never
---- shows up skips it, so nothing can stall the client for good
+--- shows up skips it; neither can stall the client for good
 local function holdFor(batch: InboundBatch, id: number?)
 	if holdTimer then
 		return
@@ -548,14 +545,12 @@ local function holdFor(batch: InboundBatch, id: number?)
 			drain()
 			return
 		end
-		do
-			if not warnedIds[id] then
-				warnedIds[id] = true
-				warn(`[RivueRemote] dropped events waiting for id {id}`)
-			end
-			table.remove(inbound, 1)
-			drain()
+		if not warnedIds[id] then
+			warnedIds[id] = true
+			warn(`[RivueRemote] Dropped events waiting for id {id}`)
 		end
+		table.remove(inbound, 1)
+		drain()
 	end)
 end
 
@@ -565,7 +560,7 @@ drain = function()
 		waitingOnId = nil
 		local ok, finished = pcall(applyBatch, inbound[1])
 		if not ok then
-			warn(`[RivueRemote] dropped a malformed batch from the server: {finished}`)
+			warn(`[RivueRemote] Dropped a malformed batch from the server: {finished}`)
 		elseif not finished then
 			holdFor(inbound[1], waitingOnId)
 			return
@@ -608,14 +603,13 @@ local function connectEvents()
 	getUnreliableEvent().OnClientEvent:Connect(dispatch)
 end
 
---- returns the response data unchecked, so refine it before use
-local function request(actionName: string, payload: unknown, timeout: number?): (unknown?, string?)
+function wire.request(actionName: string, payload: unknown, timeout: number?): (unknown?, string?)
 	local outgoingErr = checkRequest(actionName, payload)
 	if outgoingErr then
 		return nil, outgoingErr
 	end
 
-	local timeoutValue = timeout or 10
+	local timeoutValue = timeout or DEFAULT_REQUEST_TIMEOUT
 	nextRequestId += 1
 	local reqId = nextRequestId
 	connectEvents()
@@ -673,8 +667,7 @@ local function request(actionName: string, payload: unknown, timeout: number?): 
 	return nil, if type(resultValue) == "string" then resultValue else "unknown error"
 end
 
---- returns the reason when the payload can't be sent
-local function fire(actionName: string, payload: unknown): string?
+function wire.fire(actionName: string, payload: unknown): string?
 	local outgoingErr = checkRequest(actionName, payload) or writeRequest(actionName, 0, payload)
 	if outgoingErr then
 		warn(`[RivueRemote] fire("{actionName}") wasn't sent: {outgoingErr}`)
@@ -687,15 +680,14 @@ local function fire(actionName: string, payload: unknown): string?
 	return nil
 end
 
---- the state module reads state entries through this, in the same order as everything else
-local function onStateEntry(handler: (kind: number, name: string, version: number, base: number, value: unknown) -> ())
+function wire.onStateEntry(handler: (kind: number, name: string, version: number, base: number, value: unknown) -> ())
 	stateHandler = handler
 	connectEvents()
 end
 
-local function on(name: string, fn: (payload: any) -> ()): Connection
+function wire.on(name: string, fn: (payload: any) -> ()): Connection
 	connectEvents()
-	return subscribe(listeners, name, fn)
+	return wire.subscribe(listeners, name, fn)
 end
 
 export type SendOptions = {
@@ -715,7 +707,7 @@ local nextActionId = 0
 local nextNameId = 0
 
 --- the id is published before any fire that uses it, so clients can always resolve it
-local function actionId(name: string, hash: number): number
+function wire.actionId(name: string, hash: number): number
 	local id = actionIds[name]
 	if id and actionsById[id].hash == hash then
 		return id
@@ -732,7 +724,7 @@ local function actionId(name: string, hash: number): number
 end
 
 --- a schema declared after the name was first used still wins, since untyped and state entries ignore the hash
-local function nameId(name: string, hash: number): number
+function wire.nameId(name: string, hash: number): number
 	local id = nameIds[name]
 	if id then
 		if hash ~= 0 and nameHashes[id] ~= hash then
@@ -755,6 +747,7 @@ local function resolveAction(id: number): (string?, number?)
 	end
 	return nil, nil
 end
+
 local leavingConn: RBXScriptConnection? = nil
 
 --- per-player batches go first, so a client reaches each marker before the broadcast it points into
@@ -782,7 +775,7 @@ flushServer = function()
 	end
 end
 
-local function flush()
+function wire.flush()
 	flushClient()
 	flushServer()
 end
@@ -824,17 +817,16 @@ local function broadcastEntry(): Writer
 	return w :: Writer
 end
 
---- a declared event is packed by its schema; anything else travels as a plain value
 local function writeEvent(w: Writer, name: string, payload: unknown): string?
 	local typed = eventCodecs[name]
 	if not typed then
-		local id = nameId(name, 0)
+		local id = wire.nameId(name, 0)
 		w:u8(KIND_EVENT)
 		w:varint(id)
 		w:valueSlot(payload)
 		return nil
 	end
-	local id = nameId(name, typed.hash)
+	local id = wire.nameId(name, typed.hash)
 	local len = w.len
 	w:u8(KIND_TYPED_EVENT)
 	w:varint(id)
@@ -845,7 +837,6 @@ local function writeEvent(w: Writer, name: string, payload: unknown): string?
 	return err
 end
 
---- a send that fails leaves the player's batch as it was, marker included
 local function enqueue(player: Player, name: string, payload: unknown): string?
 	local existing = outbox[player]
 	local len = if existing then existing.len else HEADER_SIZE
@@ -863,9 +854,8 @@ local function enqueue(player: Player, name: string, payload: unknown): string?
 	return err
 end
 
---- a nil player means everyone, through this frame's broadcast batch
-local function queueState(player: Player?, kind: number, name: string, version: number, base: number, value: unknown)
-	local id = nameId(name, 0)
+function wire.queueState(player: Player?, kind: number, name: string, version: number, base: number, value: unknown)
+	local id = wire.nameId(name, 0)
 	local w = if player then outboxFor(player) else broadcastEntry()
 	w:u8(kind)
 	w:varint(id)
@@ -879,7 +869,7 @@ local function queueState(player: Player?, kind: number, name: string, version: 
 	end
 end
 
-local function queueResponse(player: Player, reqId: number, ok: boolean, value: unknown)
+function wire.queueResponse(player: Player, reqId: number, ok: boolean, value: unknown)
 	local w = outboxFor(player)
 	w:u8(KIND_RESPONSE)
 	w:varint(reqId)
@@ -905,9 +895,7 @@ local function checkSend(fnName: string, name: unknown, payload: unknown): strin
 	return nil
 end
 
---- sent at the end of the frame along with the frame's other sends, and returns the reason when
---- the payload can't be sent
-local function send(player: Player, name: string, payload: unknown, options: SendOptions?): string?
+function wire.send(player: Player, name: string, payload: unknown, options: SendOptions?): string?
 	local err = checkSend("send", name, payload)
 	if err then
 		return err
@@ -923,7 +911,7 @@ local function send(player: Player, name: string, payload: unknown, options: Sen
 	return packErr
 end
 
-local function sendAll(name: string, payload: unknown, options: SendOptions?): string?
+function wire.sendAll(name: string, payload: unknown, options: SendOptions?): string?
 	local err = checkSend("sendAll", name, payload)
 	if err then
 		return err
@@ -948,7 +936,7 @@ end
 local function ignore() end
 local listening = false
 
-local function setupServer(): ()
+function wire.setupServer(): ()
 	assert(RunService:IsServer(), "[RivueRemote] Remote.setupServer() runs on the server")
 	getRequestEvent()
 	if listening then
@@ -1025,7 +1013,7 @@ end
 local requestConn: RBXScriptConnection? = nil
 
 --- every entry runs on its own thread, so a handler that yields doesn't hold up the rest of its batch
-local function listenRequests(
+function wire.listenRequests(
 	handle: (
 		player: Player,
 		action: unknown,
@@ -1052,31 +1040,11 @@ local function listenRequests(
 	return connection
 end
 
-wire.getRequestEvent = getRequestEvent
-wire.getEventsEvent = getEventsEvent
-wire.getUnreliableEvent = getUnreliableEvent
-wire.setupServer = setupServer
-wire.request = request
-wire.fire = fire
-wire.on = on
-wire.send = send
-wire.sendAll = sendAll
-wire.flush = flush
-wire.enqueue = enqueue
-wire.queueResponse = queueResponse
-wire.queueState = queueState
-wire.onStateEntry = onStateEntry
-wire.subscribe = subscribe
-wire.addWithRemover = addWithRemover
-wire.listenRequests = listenRequests
-wire.declareEvent = declareEvent
-wire.declareAction = declareAction
-wire.actionCodec = actionCodec
-wire.actionId = actionId
-wire.nameId = nameId
-wire.resolveAction = resolveAction
-wire._clientFlushTick = clientTick
-wire._setClientHashForTest = function(name: string, hash: number)
+function wire._clientTickForTest(dt: number)
+	clientTick(dt)
+end
+
+function wire._setClientHashForTest(name: string, hash: number)
 	for _, codecs in { eventCodecs, actionCodecs } do
 		local found = codecs[name]
 		if found then
@@ -1086,20 +1054,25 @@ wire._setClientHashForTest = function(name: string, hash: number)
 		end
 	end
 end
-wire._dropNextForTest = function(stateName: string)
+
+function wire._dropNextForTest(stateName: string)
 	dropNextState[stateName] = true
 end
-wire._poolForTest = function(): { Writer }
+
+function wire._poolForTest(): { Writer }
 	return pool
 end
-wire._forgetIds = function()
+
+function wire._forgetIdsForTest()
 	table.clear(knownActions)
 	table.clear(knownNames)
 end
-wire._heldCount = function(): number
+
+function wire._heldCountForTest(): number
 	return #inbound
 end
-wire._resetForTest = function()
+
+function wire._resetForTest()
 	table.clear(inbound)
 	local timer = holdTimer
 	if timer then

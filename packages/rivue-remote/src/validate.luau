@@ -25,6 +25,8 @@ const SAFE_DATATYPES: { [string]: boolean } = table.freeze({
 	DateTime = true,
 }) :: any
 
+validate.SAFE_DATATYPES = SAFE_DATATYPES
+
 local function isFinite(n: number): boolean
 	return n == n and n ~= math.huge and n ~= -math.huge
 end
@@ -59,12 +61,14 @@ local function finiteComponents(value: any, kind: string): boolean
 	return true
 end
 
-local function validatePayload(payload: unknown, startDepth: number?): (boolean, string?, number)
+function validate.validatePayload(payload: unknown, startDepth: number?): (boolean, string?, number)
 	local size = 0
 	local reason: string? = nil
 	local maxSize = settings.maxPayloadSize
 	local maxDepth = settings.maxPayloadDepth
 
+	-- size is a rough cost, not the wire bytes:
+	--   string = #s + 2, number/boolean/nil = 8, table = 2 + its keys and values, datatype = 16
 	local function visit(val: unknown, depth: number): boolean
 		if depth > maxDepth then
 			reason = "payload_too_deep"
@@ -111,16 +115,16 @@ local function validatePayload(payload: unknown, startDepth: number?): (boolean,
 	return true, nil, size
 end
 
-local function sizeOf(payload: unknown): number
-	local _, _, size = validatePayload(payload)
+function validate.sizeOf(payload: unknown): number
+	local _, _, size = validate.validatePayload(payload)
 	return size
 end
 
-local function checkOutgoing(actionName: unknown, payload: unknown): string?
+function validate.checkOutgoing(actionName: unknown, payload: unknown): string?
 	if type(actionName) ~= "string" or #actionName == 0 or #actionName > MAX_ACTION_LENGTH then
 		return "invalid_action_name"
 	end
-	local valid, validErr = validatePayload(payload)
+	local valid, validErr = validate.validatePayload(payload)
 	return if valid then nil else validErr
 end
 
@@ -138,10 +142,13 @@ end
 
 export type ParsedSpec = { name: string, optional: boolean, min: number, max: number, step: number? }
 
---- reads "number -10..10 step 0.5?"-style strings; the location part is handled by parseLocation
-local function parseSpec(spec: string): ParsedSpec
+-- spec  ::= name ["?"] [range] ["step" n]
+-- range ::= [min] ".." [max]
+-- e.g. "integer 1..100", "string ..32", "Vector3? -500..500", "number -10..10 step 0.5"
+-- a missing end of the range means -inf or +inf; a step needs both ends
+function validate.parseSpec(spec: string): ParsedSpec
 	local name, rest = string.match(spec, "^(%S+)%s*(.*)$")
-	assert(name, `[RivueRemote] Empty schema type`)
+	assert(name, "[RivueRemote] Empty schema type")
 	local optional = string.sub(name, -1) == "?"
 	if optional then
 		name = string.sub(name, 1, -2)
@@ -158,8 +165,8 @@ local function inRange(n: number, min: number, max: number): boolean
 	return n >= min and n <= max
 end
 
---- splits "BasePart in Workspace.Maps" into the type part and the path, which is nil without " in "
-local function parseLocation(spec: string): (string, { string }?)
+-- "Part in Workspace.Map" -> "Part", { "Workspace", "Map" }; the first segment is a service name
+function validate.parseLocation(spec: string): (string, { string }?)
 	local typePart, path = string.match(spec, "^(.-)%s+in%s+(%S+)$")
 	if not typePart then
 		return spec, nil
@@ -168,6 +175,7 @@ local function parseLocation(spec: string): (string, { string }?)
 end
 
 local function resolvePath(path: { string }): Instance?
+	-- GetService throws for a name that isn't a service
 	local ok, node = pcall(game.GetService, game, path[1])
 	if not ok then
 		return nil
@@ -184,7 +192,9 @@ local insideSpecs: { [Validator]: { ancestor: Instance?, path: { string }?, clas
 	{ __mode = "k" }
 ) :: any
 
---- the ancestor is looked up each time, so places created after the schema still work
+validate.insideSpecs = insideSpecs
+
+--- places created after the schema still match, because the ancestor is looked up on every check
 local function instanceTest(className: string?, ancestor: Instance?, path: { string }?): Validator
 	return function(value)
 		if typeof(value) ~= "Instance" then
@@ -199,15 +209,14 @@ local function instanceTest(className: string?, ancestor: Instance?, path: { str
 	end
 end
 
---- passes Instances inside `ancestor`, and of `className` when one is given
-local function inside(ancestor: Instance, className: string?): Validator
+function validate.inside(ancestor: Instance, className: string?): Validator
 	local test = instanceTest(className, ancestor, nil)
 	insideSpecs[test] = { ancestor = ancestor, className = className }
 	return test
 end
 
 local function compileString(spec: string): Validator
-	local typePart, path = parseLocation(spec)
+	local typePart, path = validate.parseLocation(spec)
 	if path then
 		local className = string.gsub(typePart, "%?$", "")
 		local test = instanceTest(className, nil, path)
@@ -219,7 +228,8 @@ local function compileString(spec: string): Validator
 		end
 		return test
 	end
-	local parsed = parseSpec(spec)
+	-- step only changes how the codec packs the number; the check here is the range alone
+	local parsed = validate.parseSpec(spec)
 	local name, optional, min, max = parsed.name, parsed.optional, parsed.min, parsed.max
 	local test: Validator
 	if string.find(name, "|", 1, true) then
@@ -284,10 +294,7 @@ local function compileString(spec: string): Validator
 	return test
 end
 
-local compile: (spec: any) -> Validator
-
---- `{ spec }` or `{ spec, max = n }` is a list; anything else is a table of named fields
-local function isListSpec(spec: { [any]: any }): boolean
+function validate.isListSpec(spec: { [any]: any }): boolean
 	if spec[1] == nil then
 		return false
 	end
@@ -300,8 +307,8 @@ local function isListSpec(spec: { [any]: any }): boolean
 end
 
 local function compileTable(spec: { [any]: any }): Validator
-	if isListSpec(spec) then
-		local item = compile(spec[1])
+	if validate.isListSpec(spec) then
+		local item = validate.compile(spec[1])
 		local maxLength = spec.max or math.huge
 		return function(value)
 			if type(value) ~= "table" then
@@ -319,18 +326,20 @@ local function compileTable(spec: { [any]: any }): Validator
 				end
 				count += 1
 			end
+			-- keys must be exactly 1..#list, so a hole or an extra key fails
 			return count == length
 		end
 	end
 	local fields: { [string]: Validator } = {}
 	for key, fieldSpec in spec do
 		assert(type(key) == "string", "[RivueRemote] Schema tables are either { spec } or string keys")
-		fields[key] = compile(fieldSpec)
+		fields[key] = validate.compile(fieldSpec)
 	end
 	return function(value)
 		if type(value) ~= "table" then
 			return false
 		end
+		-- unknown keys fail too, so a client can't smuggle extra fields past the schema
 		for key in value :: { [unknown]: unknown } do
 			if type(key) ~= "string" or fields[key] == nil then
 				return false
@@ -345,7 +354,7 @@ local function compileTable(spec: { [any]: any }): Validator
 	end
 end
 
-compile = function(spec: any): Validator
+function validate.compile(spec: any): Validator
 	local kind = type(spec)
 	if kind == "string" then
 		return compileString(spec)
@@ -354,20 +363,7 @@ compile = function(spec: any): Validator
 	elseif kind == "function" then
 		return spec
 	end
-	error(`[RivueRemote] Schemas are made of strings, tables and functions, got {kind}`)
+	error(`[RivueRemote] Schemas are made of strings, tables and functions, got {kind}`, 0)
 end
-
-validate.SAFE_DATATYPES = SAFE_DATATYPES
-validate.isFinite = isFinite
-validate.validatePayload = validatePayload
-validate.sizeOf = sizeOf
-validate.checkOutgoing = checkOutgoing
-validate.compile = compile
-validate.inside = inside
-validate.insideSpecs = insideSpecs
-validate.parseLocation = parseLocation
-validate.resolvePath = resolvePath
-validate.parseSpec = parseSpec
-validate.isListSpec = isListSpec
 
 return validate

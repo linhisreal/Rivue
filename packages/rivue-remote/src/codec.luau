@@ -1,6 +1,6 @@
 --!strict
---!native
 --!optimize 2
+--!native
 -- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
@@ -14,6 +14,9 @@ const OUT_OF_RANGE = "out_of_range"
 const INVALID = "invalid"
 const DEFAULT_MAX_LENGTH = 256
 const ROTATION_SCALE = 32767 * math.sqrt(2)
+
+codec.MALFORMED = MALFORMED
+codec.MISSING_INSTANCE = MISSING_INSTANCE
 
 type WriterFields = { buf: buffer, len: number, values: { any }, instances: { any } }
 type ReaderFields = {
@@ -102,7 +105,6 @@ function Writer.bytes(w: Writer, s: string)
 	w.len += #s
 end
 
---- zero-filled room the caller fills in later, returned as its offset
 function Writer.reserve(w: Writer, count: number): number
 	ensure(w, count)
 	local at = w.len
@@ -111,7 +113,7 @@ function Writer.reserve(w: Writer, count: number): number
 	return at
 end
 
---- side arrays can't hold nil or bare Instances, since a missing item cuts off everything after it
+--- side arrays can't hold nil or bare Instances: a missing item cuts off everything after it
 function Writer.valueSlot(w: Writer, value: any)
 	if value == nil then
 		Writer.u8(w, 0)
@@ -124,7 +126,7 @@ function Writer.valueSlot(w: Writer, value: any)
 	end
 end
 
---- Instances are read back in the order they were written, so no index goes in the buffer
+--- no index goes in the buffer: Instances are read back in the order they were written
 function Writer.instance(w: Writer, instance: Instance)
 	table.insert(w.instances, { instance })
 end
@@ -135,7 +137,7 @@ function Writer.append(w: Writer, source: buffer, length: number)
 	w.len += length
 end
 
---- an exact-size copy, since remotes send the whole buffer
+--- remotes send the whole buffer, spare capacity included
 function Writer.finish(w: Writer): buffer
 	local out = buffer.create(w.len)
 	buffer.copy(out, 0, w.buf, 0, w.len)
@@ -148,7 +150,18 @@ function Writer.reset(w: Writer)
 	table.clear(w.instances)
 end
 
-local function newWriter(): Writer
+--- undoes a half-written entry, side arrays included
+function Writer.rewind(w: Writer, len: number, valueCount: number, instanceCount: number)
+	w.len = len
+	for i = #w.values, valueCount + 1, -1 do
+		w.values[i] = nil
+	end
+	for i = #w.instances, instanceCount + 1, -1 do
+		w.instances[i] = nil
+	end
+end
+
+function codec.writer(): Writer
 	return setmetatable({ buf = buffer.create(64), len = 0, values = {}, instances = {} } :: WriterFields, Writer)
 end
 
@@ -276,7 +289,7 @@ function Reader.done(r: Reader): boolean
 	return r.at >= r.limit
 end
 
-local function newReader(buf: buffer, values: { any }?, instances: { any }?, at: number?, limit: number?): Reader
+function codec.reader(buf: buffer, values: { any }?, instances: { any }?, at: number?, limit: number?): Reader
 	return setmetatable(
 		{
 			buf = buf,
@@ -383,7 +396,7 @@ local function integerNode(min: number, max: number): Node
 	}
 end
 
---- with a step the value is stored as the nearest step, so it comes back within half a step
+--- a stepped value comes back within half a step
 local function numberNode(min: number, max: number, step: number?): Node
 	local steps = if step then math.ceil((max - min) / step - 1e-9) else nil
 	local width = if steps then bytesFor(steps) else nil
@@ -421,7 +434,6 @@ local function numberNode(min: number, max: number, step: number?): Node
 	}
 end
 
---- one axis of a vector or position: quantized with a step, otherwise a float32 like Roblox keeps
 local function axisNode(min: number, max: number, step: number?): Node
 	if step then
 		return numberNode(min, max, step)
@@ -638,7 +650,6 @@ local function instanceNode(className: string, check: ((unknown) -> boolean)?, o
 	}
 end
 
---- values with no compact form travel in the side array as they are
 local function slotNode(check: ((unknown) -> boolean)?): Node
 	return {
 		bits = 0,
@@ -710,8 +721,7 @@ local function structNode(fields: { [string]: Node }): Node
 	}
 end
 
---- a node with its own flag bytes, so lists can repeat it; its scope is reused between calls, since
---- schemas can't nest a node inside itself
+--- reusing the scope is safe because a schema can't nest a node inside itself
 local function scoped(node: Node): Node
 	local flagBytes = math.ceil(node.bits / 8)
 	local packScope: PackScope = { w = nil :: any, flagAt = 0, bit = 0 }
@@ -843,7 +853,7 @@ compileNode = function(spec: any): Node
 		end
 		return structNode(fields)
 	end
-	error(`[RivueRemote] Schemas are made of strings, tables and functions, got {kind}`)
+	error(`[RivueRemote] Schemas are made of strings, tables and functions, got {kind}`, 0)
 end
 
 local function canonical(spec: any): string
@@ -874,8 +884,8 @@ local function canonical(spec: any): string
 	return `\{{table.concat(parts, ",")}}`
 end
 
---- FNV-1a over the spec written out in one fixed form, so both sides agree on what a schema means
-local function hash(spec: any): number
+--- FNV-1a over a canonical form of the spec, which hashes the same on both sides
+function codec.hash(spec: any): number
 	local h = 2166136261
 	local text = canonical(spec)
 	for i = 1, #text do
@@ -892,13 +902,12 @@ export type Codec = {
 	unpack: (r: Reader) -> any,
 }
 
---- a failed pack leaves the writer as it was, so a refused value never reaches the wire
-local function compile(spec: any): Codec
+function codec.compile(spec: any): Codec
 	local root = scoped(compileNode(spec))
 	local packScope: PackScope = { w = nil :: any, flagAt = 0, bit = 0 }
 	local unpackScope: UnpackScope = { r = nil :: any, flagAt = 0, bit = 0 }
 	return {
-		hash = hash(spec),
+		hash = codec.hash(spec),
 		check = validate.compile(spec),
 		pack = function(w, value)
 			local len, valueCount, instanceCount = w.len, #w.values, #w.instances
@@ -906,13 +915,7 @@ local function compile(spec: any): Codec
 			local err = root.pack(packScope, value)
 			packScope.w = nil :: any
 			if err then
-				w.len = len
-				for i = #w.values, valueCount + 1, -1 do
-					w.values[i] = nil
-				end
-				for i = #w.instances, instanceCount + 1, -1 do
-					w.instances[i] = nil
-				end
+				Writer.rewind(w, len, valueCount, instanceCount)
 			end
 			return err
 		end,
@@ -925,11 +928,11 @@ local function compile(spec: any): Codec
 	}
 end
 
-local framing = newWriter()
+local framing = codec.writer()
 local detached: { any } = {}
 
---- packs after a byte length and side-array counts, so a reader without the schema can still skip it
-local function packFramed(w: Writer, c: Codec, value: any): string?
+--- the byte length and side-array counts let a reader without the schema skip the payload
+function codec.packFramed(w: Writer, c: Codec, value: any): string?
 	framing.len = 0
 	framing.values = w.values
 	framing.instances = w.instances
@@ -941,12 +944,7 @@ local function packFramed(w: Writer, c: Codec, value: any): string?
 	end
 	local addedInstances = #w.instances - instanceCount
 	if addedInstances >= 128 then
-		for i = #w.values, valueCount + 1, -1 do
-			w.values[i] = nil
-		end
-		for i = #w.instances, instanceCount + 1, -1 do
-			w.instances[i] = nil
-		end
+		Writer.rewind(w, w.len, valueCount, instanceCount)
 		return OUT_OF_RANGE
 	end
 	Writer.varint(w, framing.len)
@@ -955,9 +953,7 @@ local function packFramed(w: Writer, c: Codec, value: any): string?
 	return nil
 end
 
---- a payload that can't be read (no codec, an Instance that didn't replicate, bytes outside the schema)
---- is skipped and the reason returned; only a frame that doesn't fit the batch fails the whole read
-local function unpackFramed(r: Reader, c: Codec?): (any, string?)
+function codec.unpackFramed(r: Reader, c: Codec?): (any, string?)
 	local length = Reader.varint(r)
 	local sides = Reader.varint(r)
 	local valueCount, instanceCount = sides // 128, sides % 128
@@ -988,15 +984,5 @@ local function unpackFramed(r: Reader, c: Codec?): (any, string?)
 	end
 	return value, nil
 end
-
-codec.writer = newWriter
-codec.packFramed = packFramed
-codec.unpackFramed = unpackFramed
-codec.OUT_OF_RANGE = OUT_OF_RANGE
-codec.reader = newReader
-codec.compile = compile
-codec.hash = hash
-codec.MALFORMED = MALFORMED
-codec.MISSING_INSTANCE = MISSING_INSTANCE
 
 return codec

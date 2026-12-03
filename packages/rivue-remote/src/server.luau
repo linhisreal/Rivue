@@ -17,8 +17,6 @@ local addWithRemover = wire.addWithRemover
 
 type RemoteResponse = wire.RemoteResponse
 
-local server = {}
-
 export type RequestHandler = (player: Player, payload: unknown) -> unknown
 
 export type HandleOptions = {
@@ -28,13 +26,7 @@ export type HandleOptions = {
 	allow: ((player: Player) -> boolean)?,
 }
 
---- return false to reject the request with "rejected"
 export type Middleware = (player: Player, action: string, payload: unknown) -> boolean?
-
-const DEFAULT_MAX_PER_SECOND = 30
-const WARN_INTERVAL = 10
-
-type Bucket = { tokens: number, last: number }
 
 export type ActionStats = {
 	calls: number,
@@ -43,6 +35,17 @@ export type ActionStats = {
 	totalTime: number,
 	maxTime: number,
 }
+
+type Bucket = { tokens: number, last: number }
+
+const DEFAULT_MAX_PER_SECOND = 30
+const WARN_INTERVAL = 10
+-- keys in the per-player rate records that no action name can collide with
+const REFUSALS = newproxy(false)
+const ALL_REQUESTS = newproxy(false)
+const ALL_BYTES = newproxy(false)
+
+local server = {}
 
 local handlers: { [string]: RequestHandler } = {}
 local limits: { [string]: number } = {}
@@ -54,8 +57,14 @@ local allows: { [string]: ((player: Player) -> boolean)? } = {}
 local traps: { [string]: true } = {}
 local suspicionListeners: { (player: Player, reason: string, count: number) -> () } = {}
 local suspicions: { [Player]: { [string]: { count: number, last: number } } } = {}
+local lastWarned: { [string]: number } = {}
+local buckets: { [Player]: { [unknown]: Bucket } } = {}
+local stats: { [string]: ActionStats } = {}
+local serverConn: RBXScriptConnection? = nil
 
--- at most one call per player and reason every second, so a flood can't flood the listeners too
+server.handlers = handlers
+
+--- at most one call per player and reason each second, so spam can't swamp the listeners
 local function suspect(player: Player, reason: string)
 	if #suspicionListeners == 0 then
 		return
@@ -78,11 +87,11 @@ local function suspect(player: Player, reason: string)
 	local count = record.count
 	record.count = 0
 	record.last = now
+	-- cloned, since a listener can disconnect itself while we loop
 	for _, listener in table.clone(suspicionListeners) do
 		task.spawn(listener, player, reason, count)
 	end
 end
-local lastWarned: { [string]: number } = {}
 
 local function warnThrottled(key: string, message: string)
 	local now = os.clock()
@@ -93,13 +102,10 @@ local function warnThrottled(key: string, message: string)
 	lastWarned[key] = now
 	warn(message)
 end
-local buckets: { [Player]: { [unknown]: Bucket } } = {}
-local stats: { [string]: ActionStats } = {}
 
-local REFUSALS = newproxy(false)
-local ALL_REQUESTS = newproxy(false)
-local ALL_BYTES = newproxy(false)
-
+-- a token bucket (https://en.wikipedia.org/wiki/Token_bucket) holding up to `rate` tokens and
+-- refilling at `rate` a second, so a burst of `rate` calls goes through and after that one call
+-- every 1/rate s; with rate 30, 35 calls in an instant pass 30 and refuse 5
 local function take(player: Player, key: unknown, rate: number, amount: number): boolean
 	local playerBuckets = buckets[player]
 	if not playerBuckets then
@@ -112,6 +118,7 @@ local function take(player: Player, key: unknown, rate: number, amount: number):
 		bucket = { tokens = rate, last = now }
 		playerBuckets[key] = bucket
 	end
+	-- refill for the time since the last call instead of on a timer
 	bucket.tokens = math.min(rate, bucket.tokens + (now - bucket.last) * rate)
 	bucket.last = now
 	if bucket.tokens < amount then
@@ -129,9 +136,7 @@ local function statsFor(action: string): ActionStats
 	end
 	return entry
 end
-local serverConn: RBXScriptConnection? = nil
 
---- runs one request through every check and its handler; a nil first value means no reply is sent
 local function process(player: Player, action: unknown, payload: unknown): (boolean?, unknown)
 	if type(action) ~= "string" or #action > MAX_ACTION_LENGTH then
 		suspect(player, "malformed")
@@ -170,7 +175,7 @@ local function process(player: Player, action: unknown, payload: unknown): (bool
 		return refuse("rate_limited")
 	end
 
-	-- checked before the payload is scanned, so refused players cost as little as possible
+	-- runs before the payload scan, the costly part
 	local allow = allows[action]
 	if allow then
 		local ran, allowed = pcall(allow, player)
@@ -215,7 +220,7 @@ local function process(player: Player, action: unknown, payload: unknown): (bool
 	if running and running[player] then
 		return refuse("busy")
 	end
-	-- handlers can yield, so without a cap one player could keep hundreds waiting on DataStores
+	-- without a cap, one player could keep hundreds of yielding handlers waiting on DataStores
 	local concurrent = inFlight[player] or 0
 	local maxConcurrent = settings.maxConcurrentRequests
 	if maxConcurrent > 0 and concurrent >= maxConcurrent then
@@ -251,25 +256,7 @@ local function process(player: Player, action: unknown, payload: unknown): (bool
 	return true, result
 end
 
-local function processRequest(player: Player, req: unknown): RemoteResponse?
-	if type(req) ~= "table" then
-		suspect(player, "malformed")
-		return nil
-	end
-	local request = req :: { action: unknown, id: unknown, payload: unknown }
-	local ok, value = process(player, request.action, request.payload)
-	if ok == nil or type(request.id) ~= "number" then
-		return nil
-	end
-	return {
-		id = request.id :: number,
-		ok = ok,
-		data = if ok then value else nil,
-		error = if ok then nil else value :: string,
-	}
-end
-
---- a request from the batch stream; reqId 0 is a fire, which gets no reply
+--- reqId 0 is a fire, which gets no reply
 local function handleEntry(player: Player, action: unknown, reqId: number, payload: unknown, refusal: string?)
 	if refusal then
 		suspect(player, refusal)
@@ -282,19 +269,6 @@ local function handleEntry(player: Player, action: unknown, reqId: number, paylo
 	if ok ~= nil and reqId > 0 then
 		wire.queueResponse(player, reqId, ok, value)
 	end
-end
-
---- handler time includes any yields, like DataStore calls
-local function getStats(): { [string]: ActionStats }
-	local copy = {}
-	for action, entry in stats do
-		copy[action] = table.clone(entry)
-	end
-	return copy
-end
-
-local function resetStats()
-	table.clear(stats)
 end
 
 local function listen()
@@ -315,7 +289,29 @@ local function listen()
 	serverConn = wire.listenRequests(handleEntry, suspect)
 end
 
-local function register(actionName: string, handler: RequestHandler, opts: HandleOptions?)
+local function assertNotReserved(actionName: string)
+	assert(string.sub(actionName, 1, 7) ~= "__rivue", `[RivueRemote] '{actionName}' is reserved for RivueRemote`)
+end
+
+function server.processRequest(player: Player, req: unknown): RemoteResponse?
+	if type(req) ~= "table" then
+		suspect(player, "malformed")
+		return nil
+	end
+	local request = req :: { action: unknown, id: unknown, payload: unknown }
+	local ok, value = process(player, request.action, request.payload)
+	if ok == nil or type(request.id) ~= "number" then
+		return nil
+	end
+	return {
+		id = request.id :: number,
+		ok = ok,
+		data = if ok then value else nil,
+		error = if ok then nil else value :: string,
+	}
+end
+
+function server.register(actionName: string, handler: RequestHandler, opts: HandleOptions?)
 	assert(RunService:IsServer(), "[RivueRemote] Remote.handle() runs on the server")
 	assert(#actionName <= MAX_ACTION_LENGTH, `[RivueRemote] Action names are limited to {MAX_ACTION_LENGTH} characters`)
 	handlers[actionName] = handler
@@ -340,17 +336,12 @@ local function register(actionName: string, handler: RequestHandler, opts: Handl
 	listen()
 end
 
-local function assertNotReserved(actionName: string)
-	assert(string.sub(actionName, 1, 7) ~= "__rivue", `[RivueRemote] '{actionName}' is reserved for RivueRemote`)
-end
-
-local function handle(actionName: string, handler: RequestHandler, opts: HandleOptions?): ()
+function server.handle(actionName: string, handler: RequestHandler, opts: HandleOptions?): ()
 	assertNotReserved(actionName)
-	register(actionName, handler, opts)
+	server.register(actionName, handler, opts)
 end
 
---- a fake action the game never calls, so anyone who calls it gets reported as "trap"
-local function trap(actionName: string)
+function server.trap(actionName: string)
 	assert(RunService:IsServer(), "[RivueRemote] Remote.trap() runs on the server")
 	assertNotReserved(actionName)
 	assert(handlers[actionName] == nil, `[RivueRemote] '{actionName}' already has a handler`)
@@ -358,29 +349,26 @@ local function trap(actionName: string)
 	listen()
 end
 
---- called with the player, a reason, and how many times it happened since the last call
-local function onSuspicious(listener: (player: Player, reason: string, count: number) -> ()): () -> ()
+function server.onSuspicious(listener: (player: Player, reason: string, count: number) -> ()): () -> ()
 	assert(RunService:IsServer(), "[RivueRemote] Remote.onSuspicious() runs on the server")
 	return addWithRemover(suspicionListeners, listener)
 end
 
---- runs before every handler, after the rate limit and payload checks, and returns a remover
-local function use(middleware: Middleware): () -> ()
+function server.use(middleware: Middleware): () -> ()
 	assert(RunService:IsServer(), "[RivueRemote] Remote.use() runs on the server")
 	return addWithRemover(middlewares, middleware)
 end
 
-server.processRequest = processRequest
-server.register = register
-server.handle = handle
-server.trap = trap
-server.onSuspicious = onSuspicious
-server.use = use
-server.stats = getStats
-server.resetStats = resetStats
-server.suspect = suspect
-server.handlers = handlers
-server.listen = listen
-server.assertNotReserved = assertNotReserved
+function server.stats(): { [string]: ActionStats }
+	local copy = {}
+	for action, entry in stats do
+		copy[action] = table.clone(entry)
+	end
+	return copy
+end
+
+function server.resetStats()
+	table.clear(stats)
+end
 
 return server

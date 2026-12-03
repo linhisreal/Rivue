@@ -23,7 +23,6 @@ export type State<T> = state.State<T>
 local Remote = {}
 
 Remote.version = "0.9.0-beta.1"
-Remote.__index = Remote
 
 Remote.configure = context.configure
 Remote.request = wire.request
@@ -46,7 +45,6 @@ Remote.onState = state.onState
 Remote.useState = state.useState
 Remote.inside = validate.inside
 
---- builds a `check` function: `Remote.schema({ id = "string 1..32", amount = "integer 1..99" })`
 function Remote.schema(spec: any): (payload: unknown) -> boolean
 	return validate.compile(spec)
 end
@@ -60,8 +58,6 @@ export type Event<T> = {
 
 local events: { [string]: any } = {}
 
---- one event shared by server and client, packed by its schema when it has one:
---- `local Hit: Remote.Event<{ at: Vector3 }> = Remote.event("hit", { at = "Vector3" })`
 function Remote.event<T>(name: string, schema: any?): Event<T>
 	wire.declareEvent(name, schema)
 	local existing = events[name]
@@ -95,9 +91,6 @@ export type Action<Req, Res> = {
 	handle: (handler: (player: Player, payload: Req) -> Res, opts: HandleOptions?) -> (),
 }
 
---- one action shared by client and server, so both sides agree on its types; a payload schema packs
---- the request and checks it on the server:
---- `local Buy: Remote.Action<{ id: string }, boolean> = Remote.action("shop:buy", { payload = { id = "string 1..32" } })`
 function Remote.action<Req, Res>(name: string, options: ActionOptions?): Action<Req, Res>
 	wire.declareAction(name, if options then options.payload else nil)
 	return table.freeze({

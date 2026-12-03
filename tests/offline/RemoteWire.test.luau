@@ -140,13 +140,13 @@ local function runTests()
 			end)
 		end)
 		task.wait()
-		wire._clientFlushTick(1)
+		wire._clientTickForTest(1)
 		fires = 0
 		for _ = 1, 10 do
 			Remote.fire("wire:count", 1)
-			wire._clientFlushTick(1 / 240)
+			wire._clientTickForTest(1 / 240)
 		end
-		wire._clientFlushTick(1)
+		wire._clientTickForTest(1)
 		task.wait()
 		spy:Disconnect()
 		assertTrue(fires <= 4, `ten 240 Hz frames fire Request at most 4 times (got {fires})`)
@@ -430,7 +430,7 @@ local function runTests()
 
 	print("Test 16: name fallback before the map arrives")
 	do
-		wire._forgetIds()
+		wire._forgetIdsForTest()
 		local firstId: number? = nil
 		local spy = requestEvent.OnServerEvent:Connect(function(_player, buf)
 			local r = codec.reader(buf)
@@ -522,7 +522,7 @@ local function runTests()
 		task.wait(5.1)
 		conn:Disconnect()
 		assertEquals(got, 0, "the entry never ran")
-		assertEquals(wire._heldCount(), 0, "and nothing is held anymore")
+		assertEquals(wire._heldCountForTest(), 0, "and nothing is held anymore")
 	end
 
 	print("Test 20: held entries can be dropped")
@@ -535,9 +535,9 @@ local function runTests()
 		w:valueSlot("x")
 		eventsEvent:FireClient(me, w:finish(), w.values)
 		task.wait(0.05)
-		assertEquals(wire._heldCount(), 1, "the batch is held")
+		assertEquals(wire._heldCountForTest(), 1, "the batch is held")
 		local ok = pcall(wire._resetForTest)
-		assertTrue(ok and wire._heldCount() == 0, "and resetting drops it without an error")
+		assertTrue(ok and wire._heldCountForTest() == 0, "and resetting drops it without an error")
 	end
 
 	local SNAPSHOT = {
