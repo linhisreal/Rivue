@@ -356,6 +356,172 @@ local function runTests()
 		assertTrue(r:done(), "and nothing is left over")
 	end
 
+	print("Test 15: fixed-layout schemas keep their exact bytes and errors")
+	do
+		local function packHex(spec: any, value: any): string
+			local w = codec.writer()
+			local err = codec.compile(spec).pack(w, value)
+			if err then
+				assertTrue(w.len == 0 and #w.values == 0 and #w.instances == 0, "a refusal leaves the writer empty")
+				return `err:{err}`
+			end
+			local bytes = buffer.tostring(w:finish())
+			local hex = string.gsub(bytes, ".", function(c)
+				return string.format("%02x", string.byte(c))
+			end)
+			return `{hex};v{#w.values};i{#w.instances}`
+		end
+
+		local Q = {
+			cf = "CFrame -512..512 step 0.01",
+			hp = "integer 0..100",
+			ammo = "integer 0..255",
+			crouch = "boolean",
+			sprint = "boolean",
+			weapon = "Rifle|Pistol|Shotgun|Sniper|Knife|Launcher",
+		}
+		local F = table.clone(Q)
+		F.cf = "CFrame -512..512"
+		local NESTED = {
+			a = "boolean",
+			pos = { x = "integer 0..10", on = "boolean" },
+			v = "Vector3 -10..10 step 0.5",
+		}
+		local UNBOUNDED = { n = "number", i = "integer", s = "number 0..1 step 0.01", v2 = "Vector2 -1..1" }
+		local LIST = { { hp = "integer 0..100", on = "boolean" } }
+		local WIDE = {}
+		local wideValue = {}
+		for i = 1, 33 do
+			local key = string.format("b%02d", i)
+			WIDE[key] = "boolean"
+			wideValue[key] = i % 2 == 1
+		end
+
+		local half = math.sqrt(0.5)
+		local function player(overrides: { [string]: any }?): any
+			local value = {
+				cf = CFrame.new(12.34, -5.5, 300, 0, half, 0, half),
+				hp = 77,
+				ammo = 200,
+				crouch = true,
+				sprint = false,
+				weapon = "Sniper",
+			}
+			for key, field in overrides or {} do
+				value[key] = field
+			end
+			return value
+		end
+
+		local cases: { { any } } = {
+			{ "Q identity", Q, player({ cf = CFrame.new(0, 0, 0) }) },
+			{ "Q turned about y", Q, player() },
+			{ "Q turned about x, negative", Q, player({ cf = CFrame.new(-511.99, -0.01, -100, half, 0, 0, half) }) },
+			{
+				"Q turned about z",
+				Q,
+				player({ cf = CFrame.new(1, 2, 3, 0, 0, -half, half), crouch = false, sprint = true }),
+			},
+			{ "F turned about y", F, player() },
+			{ "F turned about z", F, player({ cf = CFrame.new(1, 2, 3, 0, 0, -half, half), weapon = "Rifle" }) },
+			{
+				"snapshot",
+				SNAPSHOT,
+				{
+					id = 5,
+					hp = 999,
+					ammo = 30,
+					cf = CFrame.new(4000, 10, -3000, 0.5, 0.5, 0.5, 0.5),
+					running = true,
+					crouching = false,
+					weapon = "M4",
+				},
+			},
+			{ "nested", NESTED, { a = true, pos = { x = 7, on = true }, v = Vector3.new(-10, 0.5, 9.5) } },
+			{ "unbounded", UNBOUNDED, { n = 0.1, i = -123456789, s = 0.37, v2 = Vector2.new(-0.25, 1) } },
+			{ "list", LIST, { { hp = 1, on = true }, { hp = 50, on = false }, { hp = 100, on = true } } },
+			{ "33 booleans", WIDE, wideValue },
+			{ "hp too high", Q, player({ hp = 101 }) },
+			{ "hp not whole", Q, player({ hp = 1.5 }) },
+			{ "hp a string", Q, player({ hp = "x" }) },
+			{ "unknown weapon", Q, player({ weapon = "Bow" }) },
+			{ "crouch a number", Q, player({ crouch = 1 }) },
+			{ "cf a Vector3", Q, player({ cf = Vector3.new(0, 0, 0) }) },
+			{ "cf out of range", Q, player({ cf = CFrame.new(600, 0, 0) }) },
+			{ "cf NaN", Q, player({ cf = CFrame.new(0 / 0, 0, 0) }) },
+			{ "extra key", Q, player({ zz = 1 }) },
+			{ "two bad fields", Q, player({ hp = 101, weapon = 5 }) },
+			{ "not a table", Q, 5 },
+			{ "nested not a table", NESTED, { a = true, pos = 5, v = Vector3.new(0, 0, 0) } },
+			{
+				"nested extra key",
+				NESTED,
+				{ a = true, pos = { x = 1, on = true, extra = 1 }, v = Vector3.new(0, 0, 0) },
+			},
+			{
+				"bad field before nested extra",
+				NESTED,
+				{ a = 1, pos = { x = 1, on = true, extra = 1 }, v = Vector3.new(0, 0, 0) },
+			},
+			{
+				"nested extra key before nested bad x",
+				NESTED,
+				{ a = true, pos = { x = 50, on = true, extra = 1 }, v = Vector3.new(0, 0, 0) },
+			},
+			{ "nested bad x before bad v", NESTED, { a = true, pos = { x = 50, on = 1 }, v = 5 } },
+			{
+				"root extra key before bad v",
+				NESTED,
+				{ a = true, pos = { x = 1, on = true }, v = Vector3.new(99, 0, 0), zz = 1 },
+			},
+			{ "cf before hp", Q, player({ cf = Vector3.new(0, 0, 0), hp = 101 }) },
+			{ "ammo before cf", Q, player({ ammo = 256, cf = Vector3.new(0, 0, 0) }) },
+			{
+				"list item out of range",
+				LIST,
+				{ { hp = 1, on = true }, { hp = 500, on = false }, { hp = 2, on = true } },
+			},
+		}
+
+		local expected: { [string]: string } = {
+			["Q identity"] = "07c800c80000c80000c8000000000000004d04;v0;i0",
+			["Q turned about y"] = "05c8d2cc00dac500303d0100000000ff7f4d04;v0;i0",
+			["Q turned about x, negative"] = "04c8010000ffc700f0a00000000000ff7f4d04;v0;i0",
+			["Q turned about z"] = "0ac864c800c8c8002cc9000000000001804d04;v0;i0",
+			["F turned about y"] = "05c8a47045410000b0c00000964300000000ff7f4d04;v0;i0",
+			["F turned about z"] = "06c80000803f00000040000040400000000001804d01;v0;i0",
+			["snapshot"] = "081e805a0ce8430620ac01825a825a825ae7030402;v0;i0",
+			["nested"] = "0307001527;v0;i0",
+			["unbounded"] = "00000054346f9dc19a9999999999b93f25000080be0000803f;v0;i0",
+			["list"] = "03010100320164;v0;i0",
+			["33 booleans"] = "5555555501;v0;i0",
+			["hp too high"] = "err:out_of_range",
+			["hp not whole"] = "err:out_of_range",
+			["hp a string"] = "err:invalid",
+			["unknown weapon"] = "err:out_of_range",
+			["crouch a number"] = "err:invalid",
+			["cf a Vector3"] = "err:invalid",
+			["cf out of range"] = "err:out_of_range",
+			["cf NaN"] = "err:out_of_range",
+			["extra key"] = "err:invalid",
+			["two bad fields"] = "err:out_of_range",
+			["not a table"] = "err:invalid",
+			["nested not a table"] = "err:invalid",
+			["nested extra key"] = "err:invalid",
+			["bad field before nested extra"] = "err:invalid",
+			["nested extra key before nested bad x"] = "err:invalid",
+			["nested bad x before bad v"] = "err:invalid",
+			["root extra key before bad v"] = "err:invalid",
+			["cf before hp"] = "err:invalid",
+			["ammo before cf"] = "err:out_of_range",
+			["list item out of range"] = "err:out_of_range",
+		}
+
+		for _, case in cases do
+			assertEquals(packHex(case[2], case[3]), expected[case[1]], case[1])
+		end
+	end
+
 	print("\n========== REMOTE CODEC TESTS COMPLETE ==========\n")
 end
 
