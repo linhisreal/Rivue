@@ -59,7 +59,7 @@ local function finiteComponents(value: any, kind: string): boolean
 	return true
 end
 
-local function validatePayload(payload: unknown): (boolean, string?, number)
+local function validatePayload(payload: unknown, startDepth: number?): (boolean, string?, number)
 	local size = 0
 	local reason: string? = nil
 	local maxSize = settings.maxPayloadSize
@@ -105,7 +105,7 @@ local function validatePayload(payload: unknown): (boolean, string?, number)
 		return true
 	end
 
-	if not visit(payload, 0) then
+	if not visit(payload, startDepth or 0) then
 		return false, reason, size
 	end
 	return true, nil, size

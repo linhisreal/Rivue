@@ -49,6 +49,7 @@ type ServerState = {
 	privateKeys: { [string]: true }?,
 	shared: Sent,
 	sentTo: { [Player]: Sent },
+	sizes: { [string]: number }?,
 	destroyed: boolean,
 }
 
@@ -91,11 +92,14 @@ end
 
 --- what clients may see: a copy taken at write time, so later changes to the caller's table don't leak
 local function publicView(entry: ServerState, value: any): any
-	local view = copyDeep(value)
 	local privateKeys = entry.privateKeys
-	if privateKeys and type(view) == "table" then
-		for key in privateKeys do
-			view[key] = nil
+	if not privateKeys or type(value) ~= "table" then
+		return copyDeep(value)
+	end
+	local view = {}
+	for key, item in value do
+		if not privateKeys[key] then
+			view[key] = copyDeep(item)
 		end
 	end
 	return view
@@ -130,6 +134,31 @@ local function diff(old: { [any]: any }, new: { [any]: any }): any
 	return { changed = changed, removed = if #removed > 0 then removed else false }
 end
 
+local function isStringKeyed(value: any): boolean
+	if type(value) ~= "table" then
+		return false
+	end
+	for key in value do
+		if type(key) ~= "string" then
+			return false
+		end
+	end
+	return true
+end
+
+--- what each top-level key adds to the payload size, so a later set only measures the keys it changes
+local function sizesOf(view: any): { [string]: number }?
+	if not isStringKeyed(view) then
+		return nil
+	end
+	local sizes = {}
+	for key, item in view do
+		local _, _, size = validatePayload(item, 1)
+		sizes[key] = size + #key + 2
+	end
+	return sizes
+end
+
 --- sends only what the audience hasn't seen, and nothing at all when its public view didn't change
 local function publish(entry: ServerState, name: string, player: Player?, value: any)
 	local view = publicView(entry, value)
@@ -144,6 +173,7 @@ local function publish(entry: ServerState, name: string, player: Player?, value:
 		entry.version += 1
 		table.clear(entry.sentTo)
 		entry.shared = { value = view, version = entry.version }
+		entry.sizes = sizesOf(view)
 		wire.queueState(nil, KIND_FULL, name, entry.version, 0, view)
 		return
 	end
@@ -157,6 +187,7 @@ local function publish(entry: ServerState, name: string, player: Player?, value:
 		entry.sentTo[player] = sent
 	else
 		entry.shared = sent
+		entry.sizes = sizesOf(view)
 	end
 	local delta = if type(previous.value) == "table" and type(view) == "table" then diff(previous.value, view) else nil
 	if delta then
@@ -164,6 +195,120 @@ local function publish(entry: ServerState, name: string, player: Player?, value:
 	else
 		wire.queueState(player, KIND_FULL, name, entry.version, 0, view)
 	end
+end
+
+--- one pass over a keyed value: unchanged keys keep their copy and size, changed keys alone are copied and
+--- sent, to everyone or only to `followers`; private keys are checked each time but never copied or sent,
+--- and nothing is sent or kept when a key is refused
+local function publishKeys(
+	entry: ServerState,
+	name: string,
+	value: { [string]: any },
+	followers: { Player }?
+): (string?, boolean)
+	local view = entry.shared.value
+	local sizes = entry.sizes :: { [string]: number }
+	local privateKeys = entry.privateKeys
+	local maxSize = context.settings.maxPayloadSize
+	local changed: { [string]: any } = {}
+	local changedSizes: { [string]: number } = {}
+	local anyChange = false
+	local total = 2
+	for key, item in value do
+		if privateKeys and privateKeys[key] then
+			local ok, err, size = validatePayload(item, 1)
+			if not ok then
+				return err, false
+			end
+			total += size + #key + 2
+			if total > maxSize then
+				return "payload_too_large", false
+			end
+			continue
+		end
+		local old = view[key]
+		if old ~= nil and deepEqual(item, old) then
+			total += sizes[key]
+		else
+			local ok, err, size = validatePayload(item, 1)
+			if not ok then
+				return err, false
+			end
+			changed[key] = copyDeep(item)
+			changedSizes[key] = size + #key + 2
+			total += changedSizes[key]
+			anyChange = true
+		end
+		if total > maxSize then
+			return "payload_too_large", false
+		end
+	end
+	local removed: { string } = {}
+	for key in view do
+		if value[key] == nil then
+			table.insert(removed, key)
+		end
+	end
+	if not anyChange and #removed == 0 then
+		return nil, false
+	end
+	local nextView = table.clone(view)
+	for key, item in changed do
+		nextView[key] = item
+		sizes[key] = changedSizes[key]
+	end
+	for _, key in removed do
+		nextView[key] = nil
+		sizes[key] = nil
+	end
+	local base = entry.shared.version
+	entry.version += 1
+	entry.shared = { value = nextView, version = entry.version }
+	local delta = { changed = changed, removed = if #removed > 0 then removed else false }
+	if followers then
+		for _, player in followers do
+			wire.queueState(player, KIND_DELTA, name, entry.version, base, delta)
+		end
+	else
+		wire.queueState(nil, KIND_DELTA, name, entry.version, base, delta)
+	end
+	return nil, true
+end
+
+--- a player sent their own value moves back onto the shared one with a delta from what they have
+local function rejoinShared(entry: ServerState, name: string, player: Player)
+	local sent = entry.sentTo[player]
+	entry.sentTo[player] = nil
+	local view = entry.shared.value
+	local delta = diff(sent.value, view) or { changed = {}, removed = false }
+	wire.queueState(player, KIND_DELTA, name, entry.shared.version, sent.version, delta)
+end
+
+--- keyed values go through the one-pass path; players with an override are left alone, and anyone
+--- holding their own copy rejoins the shared value once it moves past them
+local function setKeyed(entry: ServerState, name: string, value: { [string]: any }): string?
+	if next(entry.perPlayer) == nil and next(entry.sentTo) == nil then
+		return (publishKeys(entry, name, value))
+	end
+	local followers: { Player } = {}
+	local rejoining: { Player } = {}
+	for _, player in Players:GetPlayers() do
+		if entry.perPlayer[player] == nil then
+			table.insert(if entry.sentTo[player] then rejoining else followers, player)
+		end
+	end
+	local err, moved = publishKeys(entry, name, value, followers)
+	if err then
+		return err
+	end
+	for _, player in rejoining do
+		if moved and isStringKeyed(entry.sentTo[player].value) then
+			rejoinShared(entry, name, player)
+		else
+			publish(entry, name, player, value)
+		end
+	end
+	return nil
 end
 
 local syncRegistered = false
@@ -237,6 +382,16 @@ local function create<T>(name: string, initial: T, options: StateOptions?): Stat
 
 	return table.freeze({
 		set = function(value: T): string?
+			if isStringKeyed(value) and entry.sizes then
+				assert(not entry.destroyed, `[RivueRemote] state '{name}' was destroyed`)
+				local err = setKeyed(entry, name, value :: any)
+				if err then
+					warn(`[RivueRemote] state '{name}' wasn't set: {err}`)
+					return err
+				end
+				entry.value = value
+				return nil
+			end
 			local err = check(value)
 			if err then
 				return err
@@ -291,10 +446,64 @@ local resyncing: { [string]: true } = {}
 local resyncRunning = false
 local handlerSet = false
 
-local function notify(name: string, value: any, version: number)
+type Mirror = { writable: { [string]: any }, view: any }
+type Delta = { changed: { [string]: any }?, removed: { string }? }
+
+local mirrors: { [any]: Mirror } = setmetatable({}, { __mode = "k" }) :: any
+
+--- writes only keys whose value differs, so UI reading the other keys doesn't re-run
+local function patchMirror(writable: { [string]: any }, value: { [string]: any }, delta: Delta?)
+	if delta then
+		local changed, removed = delta.changed, delta.removed
+		if changed then
+			for key, item in changed do
+				writable[key] = item
+			end
+		end
+		if removed then
+			for _, key in removed do
+				writable[key] = nil
+			end
+		end
+		return
+	end
+	local raw = requireRivue("useState").toRaw(writable)
+	for key, item in value do
+		local old = raw[key]
+		if old ~= item and not (type(old) == "table" and type(item) == "table" and deepEqual(old, item)) then
+			writable[key] = item
+		end
+	end
+	for key in raw do
+		if value[key] == nil then
+			writable[key] = nil
+		end
+	end
+end
+
+--- a keyed table keeps one read-only mirror per ref, updated key by key; anything else replaces the value
+local function updateRef(ref: any, value: any, delta: Delta?)
+	local mirror = mirrors[ref]
+	if not isStringKeyed(value) then
+		mirrors[ref] = nil
+		ref.value = value
+		return
+	end
+	if mirror then
+		patchMirror(mirror.writable, value, delta)
+		return
+	end
+	local Rivue = requireRivue("useState")
+	local writable = Rivue.shallowReactive(table.clone(value))
+	local view = Rivue.shallowReadonly(writable)
+	mirrors[ref] = { writable = writable, view = view }
+	ref.value = view
+end
+
+local function notify(name: string, value: any, version: number, delta: Delta?)
 	local ref = refs[name]
 	if ref then
-		ref.value = value
+		updateRef(ref, value, delta)
 	end
 	local tools = devtools()
 	if tools then
@@ -308,9 +517,9 @@ local function notify(name: string, value: any, version: number)
 	end
 end
 
-local function setCell(name: string, value: any, version: number)
+local function setCell(name: string, value: any, version: number, delta: Delta?)
 	cells[name] = { value = value, version = version }
-	notify(name, value, version)
+	notify(name, value, version, delta)
 end
 
 local function applySnapshot(snapshot: unknown)
@@ -358,17 +567,19 @@ local function applyDelta(name: string, version: number, base: number, delta: an
 		return
 	end
 	local value = table.clone(current.value)
-	if type(delta.changed) == "table" then
-		for key, item in delta.changed do
+	local changed = if type(delta.changed) == "table" then delta.changed else nil
+	local removed = if type(delta.removed) == "table" then delta.removed else nil
+	if changed then
+		for key, item in changed do
 			value[key] = item
 		end
 	end
-	if type(delta.removed) == "table" then
-		for _, key in delta.removed do
+	if removed then
+		for _, key in removed do
 			value[key] = nil
 		end
 	end
-	setCell(name, value, version)
+	setCell(name, value, version, { changed = changed, removed = removed })
 end
 
 local function onEntry(kind: number, name: string, version: number, base: number, value: unknown)
@@ -438,8 +649,11 @@ local function useState<T>(name: string, default: T?): { value: T }
 	local ref = refs[name]
 	if not ref then
 		local cell = cells[name]
-		ref = Rivue.shallowRef(if cell then cell.value else nil)
+		ref = Rivue.shallowRef(nil)
 		refs[name] = ref
+		if cell then
+			updateRef(ref, cell.value)
+		end
 	end
 	if default == nil then
 		local shared = readonlyRefs[name]

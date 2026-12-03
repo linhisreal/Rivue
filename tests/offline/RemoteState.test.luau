@@ -405,6 +405,308 @@ local function runTests()
 		assertEquals(Remote.getState("state:join").b, 3, "and applies")
 	end
 
+	local Rivue = context.findRivue()
+	local hud: any
+	local hudRef: any
+
+	print("Test 16: one key re-runs one reader")
+	do
+		asServer(function()
+			hud = Remote.state("state:hud", { coins = 0, hp = 100 })
+		end)
+		task.wait(0.05)
+		hudRef = Remote.useState("state:hud")
+		local coinRuns, hpRuns = 0, 0
+		local coins = Rivue.computed(function()
+			coinRuns += 1
+			return hudRef.value and hudRef.value.coins
+		end)
+		local hp = Rivue.computed(function()
+			hpRuns += 1
+			return hudRef.value and hudRef.value.hp
+		end)
+		local _ = coins.value, hp.value
+		local coinsBefore, hpBefore = coinRuns, hpRuns
+		asServer(function()
+			hud.set({ coins = 1, hp = 100 })
+		end)
+		task.wait(0.05)
+		local _ = coins.value, hp.value
+		assertEquals(coinRuns - coinsBefore, 1, "the coins reader re-runs")
+		assertEquals(hpRuns - hpBefore, 0, "the hp reader doesn't")
+		assertEquals(hudRef.value.coins, 1, "and the ref has the new value")
+	end
+
+	print("Test 17: the ref keeps its table")
+	do
+		local before = hudRef.value
+		local cellBefore = Remote.getState("state:hud")
+		asServer(function()
+			hud.set({ coins = 2, hp = 100 })
+		end)
+		task.wait(0.05)
+		assertTrue(hudRef.value == before, "the ref holds the same table")
+		assertTrue(Remote.getState("state:hud") ~= cellBefore, "while getState hands out a new one")
+		pcall(function()
+			hudRef.value.coins = -1
+		end)
+		assertEquals(hudRef.value.coins, 2, "and UI code can't write to it")
+	end
+
+	print("Test 18: a removed key that comes back arrives")
+	do
+		asServer(function()
+			hud.set({ coins = 2 })
+		end)
+		task.wait(0.05)
+		assertEquals(hudRef.value.hp, nil, "the removed key is gone")
+		asServer(function()
+			hud.set({ coins = 2, hp = 5 })
+		end)
+		task.wait(0.05)
+		assertEquals(hudRef.value.hp, 5, "and comes back")
+	end
+
+	print("Test 19: shape changes replace the ref's value")
+	do
+		local shape: any
+		asServer(function()
+			shape = Remote.state("state:shape", { a = 1 })
+		end)
+		task.wait(0.05)
+		local ref = Remote.useState("state:shape")
+		local runs = 0
+		local whole = Rivue.computed(function()
+			runs += 1
+			return ref.value
+		end)
+		local _ = whole.value
+		asServer(function()
+			shape.set(7)
+		end)
+		task.wait(0.05)
+		assertEquals(ref.value, 7, "a number replaces the table")
+		asServer(function()
+			shape.set({ a = 2 })
+		end)
+		task.wait(0.05)
+		assertEquals(ref.value.a, 2, "a table replaces the number")
+		local before = runs
+		asServer(function()
+			shape.set({ 1, 2 })
+		end)
+		task.wait(0.05)
+		local _ = whole.value
+		assertEquals(ref.value[2], 2, "an array replaces the keyed table")
+		assertEquals(runs - before, 1, "and readers of the whole value re-run")
+	end
+
+	print("Test 20: a nested table changed in place is still sent")
+	do
+		local inv = { a = { n = 1 }, b = { n = 2 } }
+		local st: any
+		asServer(function()
+			st = Remote.state("state:inv", inv)
+		end)
+		task.wait(0.05)
+		local sent: { any } = {}
+		local spy = eventsEvent.OnClientEvent:Connect(function(buf, values)
+			for _, delta in deltasIn(buf, values) do
+				table.insert(sent, delta)
+			end
+		end)
+		inv.a.n = 5
+		asServer(function()
+			st.set(inv)
+		end)
+		task.wait(0.05)
+		spy:Disconnect()
+		assertEquals(Remote.getState("state:inv").a.n, 5, "the change arrives")
+		assertEquals(#sent, 1, "as one delta")
+		assertEquals(count(sent[1].changed), 1, "carrying only the changed key")
+		assertEquals(sent[1].changed.a.n, 5, "with its new value")
+	end
+
+	print("Test 21: one key growing past the limit is refused")
+	do
+		local st: any
+		asServer(function()
+			st = Remote.state("state:limit", { a = "x", b = "y", c = "z" })
+		end)
+		task.wait(0.05)
+		Remote.configure({ maxPayloadSize = 400 })
+		local err: any
+		asServer(function()
+			err = st.set({ a = string.rep("x", 500), b = "y", c = "z" })
+		end)
+		Remote.configure({ maxPayloadSize = 20000 })
+		task.wait(0.05)
+		assertEquals(err, "payload_too_large", "the set is refused")
+		assertEquals(Remote.getState("state:limit").a, "x", "and the client keeps the old value")
+	end
+
+	print("Test 22: a bad value in one key is refused")
+	do
+		local st: any
+		asServer(function()
+			st = Remote.state("state:bad", { a = 1, b = 2 })
+		end)
+		task.wait(0.05)
+		local err: any
+		asServer(function()
+			err = st.set({ a = 1, b = math.huge })
+		end)
+		task.wait(0.05)
+		assertEquals(err, "payload_bad_number", "the set is refused")
+		assertEquals(Remote.getState("state:bad").b, 2, "and the client keeps the old value")
+		asServer(function()
+			err = st.set({ a = 3, b = 2 })
+		end)
+		task.wait(0.05)
+		assertEquals(err, nil, "a good set after it goes through")
+		assertEquals(Remote.getState("state:bad").a, 3, "and arrives")
+	end
+
+	local other = Instance.new("Folder")
+	other.Name = "OtherPlayer"
+	local getPlayers = Players.GetPlayers
+	Players.GetPlayers = function()
+		return { me, other }
+	end
+
+	print("Test 23: players following the shared value get its delta")
+	do
+		local st: any
+		asServer(function()
+			st = Remote.state("state:split", { a = 1, b = 1 })
+			st.setFor(other, { a = 9, b = 9 })
+		end)
+		task.wait(0.05)
+		local sent: { any } = {}
+		local spy = eventsEvent.OnClientEvent:Connect(function(buf, values)
+			for _, delta in deltasIn(buf, values) do
+				table.insert(sent, delta)
+			end
+		end)
+		asServer(function()
+			st.set({ a = 2, b = 1 })
+			st.set({ a = 3, b = 1 })
+		end)
+		task.wait(0.05)
+		spy:Disconnect()
+		assertEquals(Remote.getState("state:split").a, 3, "the shared value arrives")
+		assertEquals(#sent, 2, "as one delta per set")
+		assertEquals(count(sent[2].changed), 1, "each carrying only the changed key")
+		assertEquals(st.get(other).a, 9, "and the override stays")
+	end
+
+	print("Test 24: clearing an override rejoins the shared value")
+	do
+		local st: any
+		asServer(function()
+			st = Remote.state("state:rejoin", { a = 1, b = 1 })
+			st.setFor(other, { a = 9, b = 9 })
+			st.setFor(me, { a = 5, b = 5 })
+		end)
+		task.wait(0.05)
+		assertEquals(Remote.getState("state:rejoin").a, 5, "the override arrives")
+		asServer(function()
+			st.setFor(me, nil)
+		end)
+		task.wait(0.05)
+		assertEquals(Remote.getState("state:rejoin").a, 1, "clearing it brings back the shared value")
+		local full = 0
+		local gaps: { number } = {}
+		local spy = eventsEvent.OnClientEvent:Connect(function(buf, values)
+			local r = codec.reader(buf, if type(values) == "table" then values else nil)
+			r.at = 3
+			local kind = r:u8()
+			if kind == 5 then
+				full += 1
+			elseif kind == KIND_STATE_DELTA then
+				r:varint()
+				local version = r:varint()
+				local base = r:varint()
+				table.insert(gaps, version - base)
+			end
+		end)
+		asServer(function()
+			st.set({ a = 2, b = 1 })
+		end)
+		task.wait(0.05)
+		asServer(function()
+			st.set({ a = 3, b = 1 })
+		end)
+		task.wait(0.05)
+		spy:Disconnect()
+		assertEquals(Remote.getState("state:rejoin").a, 3, "later shared sets arrive")
+		assertEquals(full, 0, "as deltas, without a full resend")
+		assertEquals(#gaps, 2, "one per set")
+		assertEquals(gaps[2], 1, "and the second follows the shared versions with no gap")
+	end
+
+	Players.GetPlayers = getPlayers
+
+	print("Test 25: every key fits but the total doesn't")
+	do
+		local st: any
+		asServer(function()
+			st = Remote.state("state:total", { a = string.rep("x", 150), b = string.rep("y", 150) })
+		end)
+		task.wait(0.05)
+		Remote.configure({ maxPayloadSize = 400 })
+		local err: any
+		asServer(function()
+			err = st.set({ a = string.rep("x", 250), b = string.rep("y", 150) })
+		end)
+		Remote.configure({ maxPayloadSize = 20000 })
+		task.wait(0.05)
+		assertEquals(err, "payload_too_large", "the set is refused")
+		assertEquals(#Remote.getState("state:total").a, 150, "and the client keeps the old value")
+	end
+
+	print("Test 26: private keys are still checked")
+	do
+		local st: any
+		asServer(function()
+			st = Remote.state("state:secret", { coins = 1, token = "s" }, { private = { "token" } })
+		end)
+		task.wait(0.05)
+		local loop: any = {}
+		loop.self = loop
+		local err: any
+		asServer(function()
+			err = st.set({ coins = 2, token = loop })
+		end)
+		assertEquals(err, "payload_too_deep", "a self-referencing private value is refused")
+		asServer(function()
+			err = st.set({ coins = 3, token = math.huge })
+		end)
+		assertEquals(err, "payload_bad_number", "and so is a bad number")
+		asServer(function()
+			err = st.set({ coins = 4, token = "t" })
+		end)
+		task.wait(0.05)
+		assertEquals(err, nil, "a good one goes through")
+		assertEquals(Remote.getState("state:secret").coins, 4, "and arrives")
+		assertEquals(Remote.getState("state:secret").token, nil, "without the private key")
+	end
+
+	print("Test 27: a deep watch hears key changes")
+	do
+		local heard = 0
+		local stop = Rivue.watch(hudRef, function()
+			heard += 1
+		end, { deep = true })
+		asServer(function()
+			hud.set({ coins = 50 })
+		end)
+		task.wait(0.05)
+		stop()
+		assertEquals(heard, 1, "the watcher fires once")
+		assertEquals(hudRef.value.coins, 50, "with the new value in place")
+	end
+
 	print("\n========== REMOTE STATE TESTS COMPLETE ==========\n")
 end
 

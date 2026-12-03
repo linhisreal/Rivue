@@ -534,6 +534,17 @@ picks up where it left off.
 > `getState` yields the first time, while values load. `useState` needs RivueUI, and errors
 > without it.
 
+> [!NOTE]
+> When the state is a table with string keys, the ref keeps the same table and only the keys that
+> changed get new values. A `render` or `computed` that reads `ref.value.coins` re-runs only when
+> `coins` changes. `watch(ref, fn)` doesn't fire on key changes: use `onState`, or
+> `watch(ref, fn, { deep = true })`, to hear every change. With `deep`, the new and old values are
+> the same table.
+>
+> `ref.value` is a read-only view, so `next()`, `rawget()` and JSON encoding don't see its keys,
+> and sending it through a remote sends `{}`. Use `getState()` or `onState()` for a plain table you
+> can copy or send.
+
 ### Example
 
 ```lua
