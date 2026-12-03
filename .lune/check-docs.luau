@@ -1,3 +1,4 @@
+--!strict
 -- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
@@ -123,7 +124,7 @@ local function checkLinks(errors: { string })
 			local dest = if filePart ~= "" then normalize(`{dirname(path)}/{filePart}`) else path
 			if not exists(dest) then
 				table.insert(errors, `{path}: broken link {target}`)
-			elseif anchor ~= "" and string.sub(dest, -3) == ".md" and not anchorsOf(dest)[anchor] then
+			elseif anchor and anchor ~= "" and string.sub(dest, -3) == ".md" and not anchorsOf(dest)[anchor] then
 				table.insert(errors, `{path}: missing anchor {target}`)
 			end
 		end

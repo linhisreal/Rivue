@@ -1,3 +1,4 @@
+--!strict
 -- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
@@ -22,7 +23,7 @@ for _, name in names do
 		local result = run(bundle({ { name = name, source = fs.readFile(`tests/bench/{name}`) } }), name)
 		for _, line in result.output do
 			local scenario, ms, kb = string.match(line, "^BENCH (%S+) (%S+) (%S+)$")
-			if scenario then
+			if scenario and ms and kb then
 				table.insert(rows, { scenario, ms, kb })
 			end
 		end

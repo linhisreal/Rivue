@@ -1,3 +1,4 @@
+--!strict
 -- Copyright (c) 2025-2026 linhisreal (ThisisLinh)
 -- Licensed under the Rivue License, based on PolyForm Noncommercial 1.0.0. See LICENSE.
 
@@ -36,7 +37,7 @@ table.sort(modules, function(a, b)
 	return a.Name < b.Name
 end)
 local results = { passed = 0, failed = 0, failures = {} }
--- A suite that hangs is reported and skipped, so one wait that never ends doesn't hide the rest
+-- a suite that hangs is reported and skipped, so one wait that never ends doesn't hide the rest
 local SUITE_TIMEOUT = 30
 for _, module in modules do
 	if module:IsA("ModuleScript") then
@@ -75,12 +76,11 @@ return results
 ]]
 
 local function call(method: string, url: string, body: string?, contentType: string?): any
-	local response = net.request({
-		url = url,
-		method = method :: any,
-		body = body,
-		headers = { ["x-api-key"] = key :: string, ["content-type"] = contentType or "application/json" },
-	})
+	local headers: net.HttpHeaderMap = {
+		["x-api-key"] = key :: string,
+		["content-type"] = contentType or "application/json",
+	}
+	local response = net.request({ url = url, method = method :: any, body = body, headers = headers })
 	if not response.ok then
 		print(`{method} {url} failed: {response.statusCode} {response.body}`)
 		process.exit(1)
