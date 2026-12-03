@@ -334,6 +334,28 @@ local function runTests()
 		assertTrue(a ~= c, "a changed range does")
 	end
 
+	print("Test 14: framed payloads of every header size read back in order")
+	do
+		local short = codec.compile({ n = "integer 0..9" })
+		local long = codec.compile({ text = "string 0..400" })
+		local side = codec.compile({ tag = "any", n = "integer 0..9" })
+		local w = codec.writer()
+		assertEquals(codec.packFramed(w, short, { n = 3 }), nil, "a short payload packs")
+		assertEquals(codec.packFramed(w, long, { text = string.rep("x", 300) }), nil, "a payload over 127 bytes packs")
+		assertEquals(codec.packFramed(w, side, { tag = { 1, 2 }, n = 4 }), nil, "a payload with a side value packs")
+		local before, values = w.len, #w.values
+		assertTrue(codec.packFramed(w, short, { n = 99 }) ~= nil, "an out of range payload is refused")
+		assertEquals(w.len, before, "and the writer is left as it was")
+		assertEquals(#w.values, values, "side values included")
+
+		local r = codec.reader(w:finish(), w.values, w.instances)
+		assertEquals((codec.unpackFramed(r, short)).n, 3, "the short one reads back")
+		assertEquals(#(codec.unpackFramed(r, long)).text, 300, "the long one reads back")
+		local tagged = codec.unpackFramed(r, side)
+		assertTrue(tagged.n == 4 and tagged.tag[2] == 2, "the side value reads back")
+		assertTrue(r:done(), "and nothing is left over")
+	end
+
 	print("\n========== REMOTE CODEC TESTS COMPLETE ==========\n")
 end
 

@@ -131,12 +131,6 @@ function Writer.instance(w: Writer, instance: Instance)
 	table.insert(w.instances, { instance })
 end
 
-function Writer.append(w: Writer, source: buffer, length: number)
-	ensure(w, length)
-	buffer.copy(w.buf, w.len, source, 0, length)
-	w.len += length
-end
-
 --- remotes send the whole buffer, spare capacity included
 function Writer.finish(w: Writer): buffer
 	local out = buffer.create(w.len)
@@ -363,8 +357,45 @@ end
 local writers: { (Writer, number) -> () } = { Writer.u8, Writer.u16, Writer.u24, Writer.u32 }
 local readers: { (Reader) -> number } = { Reader.u8, Reader.u16, Reader.u24, Reader.u32 }
 
+local function writeu24(b: buffer, at: number, n: number)
+	buffer.writeu16(b, at, n % 65536)
+	buffer.writeu8(b, at + 2, n // 65536)
+end
+
+local rawWriters: { (buffer, number, number) -> () } = { buffer.writeu8, buffer.writeu16, writeu24, buffer.writeu32 }
+
 local function isFiniteNumber(value: any): boolean
 	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+type AxisPut = (b: buffer, at: number, value: number) -> boolean
+
+--- writes one axis the same way axisNode does, into room the caller already made
+local function axisPutter(min: number, max: number, step: number?): (number?, AxisPut?)
+	if not step then
+		return 4,
+			function(b, at, value)
+				if value ~= value or value < min or value > max or value == math.huge or value == -math.huge then
+					return false
+				end
+				buffer.writef32(b, at, value)
+				return true
+			end
+	end
+	local steps = math.ceil((max - min) / step - 1e-9)
+	local width = bytesFor(steps)
+	if not width then
+		return nil, nil
+	end
+	local put = rawWriters[width]
+	return width,
+		function(b, at, value)
+			if value ~= value or value < min or value > max or value == math.huge or value == -math.huge then
+				return false
+			end
+			put(b, at, math.min(math.round((value - min) / step), steps))
+			return true
+		end
 end
 
 local function integerNode(min: number, max: number): Node
@@ -526,18 +557,40 @@ local function choiceNode(spec: string, list: { string }): Node
 	}
 end
 
-local function vectorNode(kind: string, axis: Node): Node
+local function vectorNode(kind: string, axis: Node, axisBytes: number?, put: AxisPut?): Node
 	local hasZ = kind == "Vector3"
-	return {
-		bits = 0,
-		pack = function(scope, value)
+	local pack: (scope: PackScope, value: any) -> string?
+	if axisBytes and put then
+		local size = axisBytes * (if hasZ then 3 else 2)
+		pack = function(scope: PackScope, value: any): string?
+			if typeof(value) ~= kind then
+				return INVALID
+			end
+			local w = scope.w
+			ensure(w, size)
+			local b, at = w.buf, w.len
+			if not put(b, at, value.X) or not put(b, at + axisBytes, value.Y) then
+				return OUT_OF_RANGE
+			end
+			if hasZ and not put(b, at + axisBytes * 2, value.Z) then
+				return OUT_OF_RANGE
+			end
+			w.len = at + size
+			return nil
+		end
+	else
+		pack = function(scope: PackScope, value: any): string?
 			if typeof(value) ~= kind then
 				return INVALID
 			end
 			return axis.pack(scope, value.X)
 				or axis.pack(scope, value.Y)
 				or (if hasZ then axis.pack(scope, value.Z) else nil)
-		end,
+		end
+	end
+	return {
+		bits = 0,
+		pack = pack,
 		unpack = function(scope)
 			local x, y = axis.unpack(scope), axis.unpack(scope)
 			if hasZ then
@@ -576,38 +629,76 @@ local function quaternionOf(
 end
 
 --- the rotation is a quaternion with its largest part left out and rebuilt, the "smallest three" trick
-local function cframeNode(axis: Node): Node
-	return {
-		bits = 2,
-		pack = function(scope, value)
+local function cframeNode(axis: Node, axisBytes: number?, put: AxisPut?): Node
+	local fused: ((scope: PackScope, value: any) -> string?)? = nil
+	if axisBytes and put then
+		local size = axisBytes * 3 + 6
+		fused = function(scope: PackScope, value: any): string?
 			if typeof(value) ~= "CFrame" then
 				return INVALID
 			end
 			local px, py, pz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = (value :: CFrame):GetComponents()
-			local err = axis.pack(scope, px) or axis.pack(scope, py) or axis.pack(scope, pz)
-			if err then
-				return err
-			end
-			local x, y, z, w = quaternionOf(r00, r01, r02, r10, r11, r12, r20, r21, r22)
-			if not (isFiniteNumber(x) and isFiniteNumber(y) and isFiniteNumber(z) and isFiniteNumber(w)) then
+			local w = scope.w
+			ensure(w, size)
+			local buf, at = w.buf, w.len
+			if not put(buf, at, px) or not put(buf, at + axisBytes, py) or not put(buf, at + axisBytes * 2, pz) then
 				return OUT_OF_RANGE
 			end
-			local largest, a, b, c, sign = 0, y, z, w, x
-			local ax, ay, az, aw = math.abs(x), math.abs(y), math.abs(z), math.abs(w)
+			local x, y, z, qw = quaternionOf(r00, r01, r02, r10, r11, r12, r20, r21, r22)
+			if not (isFiniteNumber(x) and isFiniteNumber(y) and isFiniteNumber(z) and isFiniteNumber(qw)) then
+				return OUT_OF_RANGE
+			end
+			local largest, a, b, c, sign = 0, y, z, qw, x
+			local ax, ay, az, aw = math.abs(x), math.abs(y), math.abs(z), math.abs(qw)
 			if ay > ax and ay >= az and ay >= aw then
-				largest, a, b, c, sign = 1, x, z, w, y
+				largest, a, b, c, sign = 1, x, z, qw, y
 			elseif az > ax and az > ay and az >= aw then
-				largest, a, b, c, sign = 2, x, y, w, z
+				largest, a, b, c, sign = 2, x, y, qw, z
 			elseif aw > ax and aw > ay and aw > az then
-				largest, a, b, c, sign = 3, x, y, z, w
+				largest, a, b, c, sign = 3, x, y, z, qw
 			end
 			local scale = if sign < 0 then -ROTATION_SCALE else ROTATION_SCALE
-			Writer.i16(scope.w, math.round(a * scale))
-			Writer.i16(scope.w, math.round(b * scale))
-			Writer.i16(scope.w, math.round(c * scale))
+			at += axisBytes * 3
+			buffer.writei16(buf, at, math.round(a * scale))
+			buffer.writei16(buf, at + 2, math.round(b * scale))
+			buffer.writei16(buf, at + 4, math.round(c * scale))
+			w.len = at + 6
 			setBits(scope, largest, 2)
 			return nil
-		end,
+		end
+	end
+	return {
+		bits = 2,
+		pack = fused
+			or function(scope: PackScope, value: any): string?
+				if typeof(value) ~= "CFrame" then
+					return INVALID
+				end
+				local px, py, pz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = (value :: CFrame):GetComponents()
+				local err = axis.pack(scope, px) or axis.pack(scope, py) or axis.pack(scope, pz)
+				if err then
+					return err
+				end
+				local x, y, z, w = quaternionOf(r00, r01, r02, r10, r11, r12, r20, r21, r22)
+				if not (isFiniteNumber(x) and isFiniteNumber(y) and isFiniteNumber(z) and isFiniteNumber(w)) then
+					return OUT_OF_RANGE
+				end
+				local largest, a, b, c, sign = 0, y, z, w, x
+				local ax, ay, az, aw = math.abs(x), math.abs(y), math.abs(z), math.abs(w)
+				if ay > ax and ay >= az and ay >= aw then
+					largest, a, b, c, sign = 1, x, z, w, y
+				elseif az > ax and az > ay and az >= aw then
+					largest, a, b, c, sign = 2, x, y, w, z
+				elseif aw > ax and aw > ay and aw > az then
+					largest, a, b, c, sign = 3, x, y, z, w
+				end
+				local scale = if sign < 0 then -ROTATION_SCALE else ROTATION_SCALE
+				Writer.i16(scope.w, math.round(a * scale))
+				Writer.i16(scope.w, math.round(b * scale))
+				Writer.i16(scope.w, math.round(c * scale))
+				setBits(scope, largest, 2)
+				return nil
+			end,
 		unpack = function(scope)
 			local px, py, pz = axis.unpack(scope), axis.unpack(scope), axis.unpack(scope)
 			local a = Reader.i16(scope.r) / ROTATION_SCALE
@@ -815,9 +906,9 @@ local function compileStringNode(spec: string): Node
 	elseif name == "string" then
 		node = stringNode(min, max)
 	elseif name == "Vector3" or name == "Vector2" then
-		node = vectorNode(name, axisNode(min, max, step))
+		node = vectorNode(name, axisNode(min, max, step), axisPutter(min, max, step))
 	elseif name == "CFrame" then
-		node = cframeNode(axisNode(min, max, step))
+		node = cframeNode(axisNode(min, max, step), axisPutter(min, max, step))
 	elseif name == "any" then
 		node = slotNode(function(value)
 			return value ~= nil
@@ -928,28 +1019,51 @@ function codec.compile(spec: any): Codec
 	}
 end
 
-local framing = codec.writer()
-local detached: { any } = {}
+local function varintSize(n: number): number
+	local size = 1
+	while n >= 128 do
+		n //= 128
+		size += 1
+	end
+	return size
+end
 
---- the byte length and side-array counts let a reader without the schema skip the payload
+local function writeVarintAt(b: buffer, at: number, n: number): number
+	while n >= 128 do
+		buffer.writeu8(b, at, n % 128 + 128)
+		at += 1
+		n //= 128
+	end
+	buffer.writeu8(b, at, n)
+	return at + 1
+end
+
+--- the byte length and side-array counts let a reader without the schema skip the payload; the payload
+--- is packed in place behind a two-byte header and only moved when the header needs more room
 function codec.packFramed(w: Writer, c: Codec, value: any): string?
-	framing.len = 0
-	framing.values = w.values
-	framing.instances = w.instances
+	local start = w.len
 	local valueCount, instanceCount = #w.values, #w.instances
-	local err = c.pack(framing, value)
-	framing.values, framing.instances = detached, detached
+	ensure(w, 2)
+	w.len = start + 2
+	local err = c.pack(w, value)
 	if err then
+		w.len = start
 		return err
 	end
 	local addedInstances = #w.instances - instanceCount
 	if addedInstances >= 128 then
-		Writer.rewind(w, w.len, valueCount, instanceCount)
+		Writer.rewind(w, start, valueCount, instanceCount)
 		return OUT_OF_RANGE
 	end
-	Writer.varint(w, framing.len)
-	Writer.varint(w, (#w.values - valueCount) * 128 + addedInstances)
-	Writer.append(w, framing.buf, framing.len)
+	local length = w.len - start - 2
+	local sides = (#w.values - valueCount) * 128 + addedInstances
+	local header = varintSize(length) + varintSize(sides)
+	if header > 2 then
+		ensure(w, header - 2)
+		buffer.copy(w.buf, start + header, w.buf, start + 2, length)
+	end
+	writeVarintAt(w.buf, writeVarintAt(w.buf, start, length), sides)
+	w.len = start + header + length
 	return nil
 end
 
