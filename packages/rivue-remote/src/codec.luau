@@ -14,6 +14,12 @@ const OUT_OF_RANGE = "out_of_range"
 const INVALID = "invalid"
 const DEFAULT_MAX_LENGTH = 256
 const ROTATION_SCALE = 32767 * math.sqrt(2)
+const STEP_WRITE = 1
+const STEP_INTEGER = 2
+const STEP_BOOLEAN = 3
+const STEP_CHOICE = 4
+const STEP_STRUCT = 5
+const STEP_SIZE = 7
 
 codec.MALFORMED = MALFORMED
 codec.MISSING_INSTANCE = MISSING_INSTANCE
@@ -310,6 +316,7 @@ type Node = {
 	isInstance: boolean?,
 	size: number?,
 	write: FixedWrite?,
+	inline: { any }?,
 	fields: { [string]: Node }?,
 	keys: { string }?,
 	nodes: { Node }?,
@@ -395,6 +402,8 @@ end
 type AxisPut = (b: buffer, at: number, value: number) -> boolean
 
 --- writes one axis the same way axisNode does, into room the caller already made
+-- an axis is the step index when there's a step, else an f32: "Vector3 -4096..4096 step 0.01"
+-- has 819200 steps, so 3 bytes an axis and 9 for the vector instead of 12
 local function axisPutter(min: number, max: number, step: number?): (number?, AxisPut?)
 	if not step then
 		return 4,
@@ -422,6 +431,8 @@ local function axisPutter(min: number, max: number, step: number?): (number?, Ax
 		end
 end
 
+-- packs value - min in the fewest bytes that hold max - min: "integer 0..255" is one u8,
+-- "integer 1..999" a u16; a range open on either side is a full f64
 local function integerNode(min: number, max: number): Node
 	local width = if min > -math.huge and max < math.huge then bytesFor(max - min) else nil
 	local put = if width then rawWriters[width] else nil
@@ -444,6 +455,7 @@ local function integerNode(min: number, max: number): Node
 		bits = 0,
 		size = size,
 		write = write,
+		inline = { STEP_INTEGER, min, max, put or false } :: { any },
 		pack = packWith(size, 0, write),
 		unpack = function(scope)
 			local value = if read then read(scope.r) + min else Reader.f64(scope.r)
@@ -531,6 +543,7 @@ local booleanNode: Node = {
 	bits = 1,
 	size = 0,
 	write = writeBoolean,
+	inline = { STEP_BOOLEAN } :: { any },
 	pack = function(scope, value)
 		if type(value) ~= "boolean" then
 			return INVALID
@@ -543,6 +556,7 @@ local booleanNode: Node = {
 	end,
 }
 
+-- [u8 length] when max is 255 or less, else [u16 length], then the bytes; max is capped at 65535
 local function stringNode(min: number, max: number): Node
 	local longest = math.min(max, 0xFFFF)
 	local shortest = math.max(min, 0)
@@ -573,6 +587,7 @@ local function stringNode(min: number, max: number): Node
 	}
 end
 
+-- one byte, the 1-based position in the list: "low|mid|high" packs "mid" as 2
 local function choiceNode(spec: string, list: { string }): Node
 	assert(#list <= 255, `[RivueRemote] At most 255 choices in '{spec}'`)
 	local indexOf = {}
@@ -594,6 +609,7 @@ local function choiceNode(spec: string, list: { string }): Node
 		bits = 0,
 		size = 1,
 		write = write,
+		inline = { STEP_CHOICE, indexOf } :: { any },
 		pack = packWith(1, 0, write),
 		unpack = function(scope)
 			return list[Reader.u8(scope.r)] or error(MALFORMED, 0)
@@ -675,6 +691,9 @@ local function quaternionOf(
 end
 
 --- the rotation is a quaternion with its largest part left out and rebuilt, the "smallest three" trick
+---   [px][py][pz][i16 a][i16 b][i16 c]  +2 flag bits: which part was left out (0 = x, 1 = y, 2 = z, 3 = w)
+--- signs flip so the left-out part is always positive, and the other three are within ±1/√2, so
+--- ROTATION_SCALE (32767 * √2) spreads them over the whole i16 range
 local function cframeNode(axis: Node, axisBytes: number?, put: AxisPut?): Node
 	local fused: ((scope: PackScope, value: any) -> string?)? = nil
 	local size: number? = nil
@@ -866,70 +885,94 @@ local function structNode(fields: { [string]: Node }): Node
 	}
 end
 
-type FlatLevel = {
-	fields: { [string]: Node },
-	keys: { string },
-	count: number,
-	offsets: { number },
-	scales: { number },
-	writes: { FixedWrite | false },
-	inner: { FlatLevel | false },
-}
-
---- lays a fixed-size struct out at absolute byte and bit positions, in the order the struct node packs it
-local function flatten(node: Node, offset: number, bit: number): (FlatLevel, number, number)
-	local keys, nodes = node.keys :: { string }, node.nodes :: { Node }
-	local level: FlatLevel = {
-		fields = node.fields :: { [string]: Node },
-		keys = keys,
-		count = #keys,
-		offsets = {},
-		scales = {},
-		writes = {},
-		inner = {},
-	}
-	for i, field in nodes do
-		level.offsets[i] = offset
+--- lays a fixed-size struct out as one array of steps at absolute byte and bit positions, in the order the struct
+--- node packs it; each step is kind, key, offset, bit scale and up to three kind-specific values
+local function flatten(node: Node, offset: number, bit: number): ({ any }, number, number)
+	local steps: { any } = {}
+	for i, field in node.nodes :: { Node } do
+		local key = (node.keys :: { string })[i]
+		local inline = field.inline
+		local step: { any }
+		if inline then
+			step = { inline[1], key, offset, 2 ^ bit, inline[2] or false, inline[3] or false, inline[4] or false }
+		elseif field.write then
+			step = { STEP_WRITE, key, offset, 2 ^ bit, field.write, false, false }
+		end
 		if field.write then
-			level.writes[i] = field.write
-			level.inner[i] = false
-			level.scales[i] = 2 ^ bit
 			offset += field.size :: number
 			bit += field.bits
 		else
-			level.writes[i] = false
-			level.inner[i], offset, bit = flatten(field, offset, bit)
-			level.scales[i] = 1
+			local inner
+			inner, offset, bit = flatten(field, offset, bit)
+			step = { STEP_STRUCT, key, 0, 1, inner, field.fields, false }
+		end
+		for _, part in step do
+			table.insert(steps, part)
 		end
 	end
-	return level, offset, bit
+	return steps, offset, bit
 end
 
---- same checks in the same order as the struct node, so the first bad field gives the same error
-local function packLevel(level: FlatLevel, value: any, b: buffer, base: number): (string?, number)
+--- same checks in the same order as the struct node and its fields, so the first bad field gives the same error
+local function packSteps(
+	steps: { any },
+	fields: { [string]: Node },
+	value: any,
+	b: buffer,
+	base: number
+): (string?, number)
 	if type(value) ~= "table" then
 		return INVALID, 0
 	end
-	local fields = level.fields
 	for key in value do
 		if fields[key] == nil then
 			return INVALID, 0
 		end
 	end
-	local keys, offsets, scales, writes = level.keys, level.offsets, level.scales, level.writes
 	local flags = 0
-	for i = 1, level.count do
-		local write = writes[i]
-		local err, bits
-		if write then
-			err, bits = (write :: FixedWrite)(b, base + offsets[i], value[keys[i]])
+	for i = 1, #steps, STEP_SIZE do
+		local kind, field = steps[i], value[steps[i + 1]]
+		if kind == STEP_INTEGER then
+			local min, max = steps[i + 4], steps[i + 5]
+			if type(field) ~= "number" then
+				return INVALID, 0
+			elseif not isFiniteNumber(field) or field % 1 ~= 0 or field < min or field > max then
+				return OUT_OF_RANGE, 0
+			end
+			local put = steps[i + 6]
+			if put then
+				(put :: (buffer, number, number) -> ())(b, base + steps[i + 2], field - min)
+			else
+				buffer.writef64(b, base + steps[i + 2], field)
+			end
+		elseif kind == STEP_BOOLEAN then
+			if type(field) ~= "boolean" then
+				return INVALID, 0
+			elseif field then
+				flags += steps[i + 3]
+			end
+		elseif kind == STEP_CHOICE then
+			if type(field) ~= "string" then
+				return INVALID, 0
+			end
+			local index = steps[i + 4][field]
+			if not index then
+				return OUT_OF_RANGE, 0
+			end
+			buffer.writeu8(b, base + steps[i + 2], index)
+		elseif kind == STEP_WRITE then
+			local err, bits = steps[i + 4](b, base + steps[i + 2], field)
+			if err then
+				return err, 0
+			end
+			flags += bits * steps[i + 3]
 		else
-			err, bits = packLevel(level.inner[i] :: FlatLevel, value[keys[i]], b, base)
+			local err, bits = packSteps(steps[i + 4], steps[i + 5], field, b, base)
+			if err then
+				return err, 0
+			end
+			flags += bits
 		end
-		if err then
-			return err, 0
-		end
-		flags += bits * scales[i]
 	end
 	return nil, flags
 end
@@ -951,19 +994,31 @@ end
 local function scoped(node: Node): Node
 	local flagBytes = math.ceil(node.bits / 8)
 	local flatPack: ((scope: PackScope, value: any) -> string?)? = nil
+	local flatWrite: FixedWrite? = nil
+	local total: number? = nil
 	if node.nodes and node.size and node.bits <= 32 then
-		local level = flatten(node, flagBytes, 0)
-		local total = flagBytes + (node.size :: number)
+		local steps = flatten(node, flagBytes, 0)
+		local fields = node.fields :: { [string]: Node }
+		local size = flagBytes + (node.size :: number)
+		total = size
+		flatWrite = function(b: buffer, at: number, value: any): (string?, number)
+			local err, flags = packSteps(steps, fields, value, b, at)
+			if err then
+				return err, 0
+			end
+			writeFlags(b, at, flags, flagBytes)
+			return nil, 0
+		end
 		flatPack = function(scope: PackScope, value: any): string?
 			local w = scope.w
-			ensure(w, total)
+			ensure(w, size)
 			local b, at = w.buf, w.len
-			local err, flags = packLevel(level, value, b, at)
+			local err, flags = packSteps(steps, fields, value, b, at)
 			if err then
 				return err
 			end
 			writeFlags(b, at, flags, flagBytes)
-			w.len = at + total
+			w.len = at + size
 			return nil
 		end
 	end
@@ -971,6 +1026,8 @@ local function scoped(node: Node): Node
 	local unpackScope: UnpackScope = { r = nil :: any, flagAt = 0, bit = 0 }
 	return {
 		bits = 0,
+		size = total,
+		write = flatWrite,
 		pack = flatPack or function(scope, value)
 			packScope.w = scope.w
 			packScope.flagAt = Writer.reserve(scope.w, flagBytes)
@@ -1140,6 +1197,8 @@ end
 
 export type Codec = {
 	hash: number,
+	size: number?,
+	write: ((b: buffer, at: number, value: any) -> (string?, number))?,
 	check: (value: unknown) -> boolean,
 	pack: (w: Writer, value: any) -> string?,
 	unpack: (r: Reader) -> any,
@@ -1149,19 +1208,31 @@ function codec.compile(spec: any): Codec
 	local root = scoped(compileNode(spec))
 	local packScope: PackScope = { w = nil :: any, flagAt = 0, bit = 0 }
 	local unpackScope: UnpackScope = { r = nil :: any, flagAt = 0, bit = 0 }
+	local size, write = root.size, root.write
 	return {
 		hash = codec.hash(spec),
+		size = size,
+		write = write,
 		check = validate.compile(spec),
-		pack = function(w, value)
-			local len, valueCount, instanceCount = w.len, #w.values, #w.instances
-			packScope.w = w
-			local err = root.pack(packScope, value)
-			packScope.w = nil :: any
-			if err then
-				Writer.rewind(w, len, valueCount, instanceCount)
+		pack = if size and write
+			then function(w: Writer, value: any): string?
+				ensure(w, size)
+				local err = write(w.buf, w.len, value)
+				if not err then
+					w.len += size
+				end
+				return err
 			end
-			return err
-		end,
+			else function(w: Writer, value: any): string?
+				local len, valueCount, instanceCount = w.len, #w.values, #w.instances
+				packScope.w = w
+				local err = root.pack(packScope, value)
+				packScope.w = nil :: any
+				if err then
+					Writer.rewind(w, len, valueCount, instanceCount)
+				end
+				return err
+			end,
 		unpack = function(r)
 			unpackScope.r = r
 			local value = root.unpack(unpackScope)
@@ -1222,6 +1293,19 @@ end
 --- a kind byte and an id in front of a framed payload; nothing is left behind when the payload is refused
 function codec.packEvent(w: Writer, kind: number, id: number, c: Codec, value: any): string?
 	local start = w.len
+	local size, write = c.size, c.write
+	if size and write then
+		ensure(w, 2 + varintSize(id) + varintSize(size) + size)
+		local b = w.buf
+		buffer.writeu8(b, start, kind)
+		local at = writeVarintAt(b, writeVarintAt(b, start + 1, id), size)
+		buffer.writeu8(b, at, 0)
+		local err = write(b, at + 1, value)
+		if not err then
+			w.len = at + 1 + size
+		end
+		return err
+	end
 	ensure(w, 1 + varintSize(id))
 	buffer.writeu8(w.buf, start, kind)
 	w.len = writeVarintAt(w.buf, start + 1, id)
