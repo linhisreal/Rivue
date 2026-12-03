@@ -15,11 +15,20 @@ const INVALID = "invalid"
 const DEFAULT_MAX_LENGTH = 256
 const ROTATION_SCALE = 32767 * math.sqrt(2)
 const WIDE_ROTATION_SCALE = 65535 * math.sqrt(2)
+-- the flat packer's steps, STEP_SIZE slots each: [kind][key][byte offset][bit scale][a][b][c]
+--   1 write    a = the field's FixedWrite
+--   2 integer  a, b = min, max; c = raw writer, or false for an f64
+--   3 boolean  no extra slots; true adds the bit scale to the flags
+--   4 choice   a = choice -> index map
+--   5 struct   offset 0, scale 1; a = the inner steps, b = its fields
+--   6 CFrame   a = axis layout { min, max, step, step count, raw writer, width },
+--              b = the scale of a wide rotation's 3 low bits, or false
 const STEP_WRITE = 1
 const STEP_INTEGER = 2
 const STEP_BOOLEAN = 3
 const STEP_CHOICE = 4
 const STEP_STRUCT = 5
+const STEP_CFRAME = 6
 const STEP_SIZE = 7
 
 codec.MALFORMED = MALFORMED
@@ -98,6 +107,8 @@ function Writer.f64(w: Writer, n: number)
 	w.len += 8
 end
 
+-- LEB128-style varint (https://en.wikipedia.org/wiki/Variable-length_quantity), 7 bits a byte:
+--   127 -> 7F    128 -> 80 01    300 -> AC 02
 function Writer.varint(w: Writer, n: number)
 	while n >= 128 do
 		Writer.u8(w, n % 128 + 128)
@@ -305,6 +316,12 @@ function codec.reader(buf: buffer, values: { any }?, instances: { any }?, at: nu
 	)
 end
 
+-- # flag bits
+--
+-- a scoped value is its flag bytes, then its fields' bytes:
+--   [flag bytes, ceil(bits / 8)][fields...]
+-- bit k sits in flag byte k // 8 at bit k % 8; a boolean takes 1 bit, an optional 1 for present,
+-- a CFrame 2 for which quaternion part was left out, and a wide rotation 3 more after all of those
 type PackScope = { w: Writer, flagAt: number, bit: number }
 type UnpackScope = { r: Reader, flagAt: number, bit: number }
 
@@ -424,7 +441,9 @@ type AxisPut = (b: buffer, at: number, value: number) -> boolean
 --- writes one axis the same way axisNode does, into room the caller already made
 -- an axis is the step index when there's a step, else an f32: "Vector3 -4096..4096 step 0.01"
 -- has 819200 steps, so 3 bytes an axis and 9 for the vector instead of 12
-local function axisPutter(min: number, max: number, step: number?): (number?, AxisPut?)
+--- the third result is the same layout as plain values for the flat packer: min, max, step, step count, raw writer,
+--- width (the step ones are false for an f32)
+local function axisPutter(min: number, max: number, step: number?): (number?, AxisPut?, { any }?)
 	if not step then
 		return 4,
 			function(b, at, value)
@@ -433,12 +452,13 @@ local function axisPutter(min: number, max: number, step: number?): (number?, Ax
 				end
 				buffer.writef32(b, at, value)
 				return true
-			end
+			end,
+			{ min, max, false, false, false, 4 } :: { any }
 	end
 	local steps = math.ceil((max - min) / step - 1e-9)
 	local width = bytesFor(steps)
 	if not width then
-		return nil, nil
+		return nil, nil, nil
 	end
 	local put = rawWriters[width]
 	return width,
@@ -448,7 +468,8 @@ local function axisPutter(min: number, max: number, step: number?): (number?, Ax
 			end
 			put(b, at, math.min(math.round((value - min) / step), steps))
 			return true
-		end
+		end,
+		{ min, max, step, steps, put, width } :: { any }
 end
 
 -- packs value - min in the fewest bytes that hold max - min: "integer 0..255" is one u8,
@@ -684,6 +705,8 @@ local function vectorNode(kind: string, axis: Node, axisBytes: number?, put: Axi
 end
 
 --- read from the rotation matrix, which has no special cases at zero or half-turn rotations
+--- (https://en.wikipedia.org/wiki/Rotation_matrix#Quaternion); the branch on the largest diagonal
+--- term (Shepperd's method) keeps the divisor s away from zero
 local function quaternionOf(
 	r00: number,
 	r01: number,
@@ -711,6 +734,7 @@ local function quaternionOf(
 end
 
 --- the rotation is a quaternion with its largest part left out and rebuilt, the "smallest three" trick
+--- (https://gafferongames.com/post/snapshot_compression/)
 ---   [px][py][pz][i16 a][i16 b][i16 c]  +2 flag bits: which part was left out (0 = x, 1 = y, 2 = z, 3 = w)
 --- signs flip so the left-out part is always positive, and the other three are within ±1/√2, so
 --- ROTATION_SCALE (32767 * √2) spreads them over the whole i16 range
@@ -753,7 +777,7 @@ local function writeRotation(
 	return largest, vp % 2 + vq % 2 * 2 + vr % 2 * 4
 end
 
-local function cframeNode(axis: Node, axisBytes: number?, put: AxisPut?): Node
+local function cframeNode(axis: Node, axisBytes: number?, put: AxisPut?, layout: { any }?): Node
 	local node: Node = {
 		bits = 2,
 		rotation = true,
@@ -766,6 +790,8 @@ local function cframeNode(axis: Node, axisBytes: number?, put: AxisPut?): Node
 	if axisBytes and put then
 		local fullSize = axisBytes * 3 + 6
 		size = fullSize
+		node.inline = { STEP_CFRAME, layout } :: { any }
+		--- the flat packer's STEP_CFRAME inlines this whole write, so a change here goes there too
 		local function writeCFrame(buf: buffer, at: number, value: any): (string?, number)
 			if typeof(value) ~= "CFrame" then
 				return INVALID, 0
@@ -912,6 +938,7 @@ local function structNode(fields: { [string]: Node }): Node
 		table.insert(keys, key)
 		bits += node.bits
 	end
+	-- fields pack in sorted key order, so both sides agree whatever order a loop over fields gives
 	table.sort(keys)
 	local nodes: { Node } = {}
 	local size: number? = 0
@@ -964,9 +991,13 @@ local function flatten(node: Node, offset: number, bit: number): ({ any }, numbe
 		local step: { any }
 		if inline then
 			step = { inline[1], key, offset, 2 ^ bit, inline[2] or false, inline[3] or false, inline[4] or false }
-		elseif field.write then
 			local wideAt = field.wideAt
-			step = { STEP_WRITE, key, offset, 2 ^ bit, field.write, if wideAt then 2 ^ wideAt else false, false }
+			if wideAt then
+				-- only a CFrame has one, and its inline layout leaves this slot free for the low bits' scale
+				step[6] = 2 ^ wideAt
+			end
+		elseif field.write then
+			step = { STEP_WRITE, key, offset, 2 ^ bit, field.write, false, false }
 		end
 		if field.write then
 			offset += field.size :: number
@@ -999,6 +1030,8 @@ local function packSteps(
 			return INVALID, 0
 		end
 	end
+	-- each field's flag value times its bit scale (2^bit) is summed here, and the total is written
+	-- once by writeFlags instead of bit by bit
 	local flags = 0
 	for i = 1, #steps, STEP_SIZE do
 		local kind, field = steps[i], value[steps[i + 1]]
@@ -1035,11 +1068,86 @@ local function packSteps(
 			if err then
 				return err, 0
 			end
+			flags += bits * steps[i + 3]
+		elseif kind == STEP_CFRAME then
+			-- writeCFrame with its axis puts, quaternionOf and writeRotation folded in: a cold send pays for every
+			-- function it runs through; the checks and errors come in the same order as theirs
+			if typeof(field) ~= "CFrame" then
+				return INVALID, 0
+			end
+			local px, py, pz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = (field :: CFrame):GetComponents()
+			local axis = steps[i + 4]
+			local min, max = axis[1], axis[2]
+			if
+				not (px >= min and px <= max and math.abs(px) < math.huge)
+				or not (py >= min and py <= max and math.abs(py) < math.huge)
+				or not (pz >= min and pz <= max and math.abs(pz) < math.huge)
+			then
+				return OUT_OF_RANGE, 0
+			end
+			local x, y, z, w
+			local trace = r00 + r11 + r22
+			if trace > 0 then
+				local s = math.sqrt(trace + 1) * 2
+				x, y, z, w = (r21 - r12) / s, (r02 - r20) / s, (r10 - r01) / s, s / 4
+			elseif r00 > r11 and r00 > r22 then
+				local s = math.sqrt(1 + r00 - r11 - r22) * 2
+				x, y, z, w = s / 4, (r01 + r10) / s, (r02 + r20) / s, (r21 - r12) / s
+			elseif r11 > r22 then
+				local s = math.sqrt(1 + r11 - r00 - r22) * 2
+				x, y, z, w = (r01 + r10) / s, s / 4, (r12 + r21) / s, (r02 - r20) / s
+			else
+				local s = math.sqrt(1 + r22 - r00 - r11) * 2
+				x, y, z, w = (r02 + r20) / s, (r12 + r21) / s, s / 4, (r10 - r01) / s
+			end
+			if
+				not (
+					math.abs(x) < math.huge
+					and math.abs(y) < math.huge
+					and math.abs(z) < math.huge
+					and math.abs(w) < math.huge
+				)
+			then
+				return OUT_OF_RANGE, 0
+			end
+			local at = base + steps[i + 2]
+			local axisStep, width = axis[3], axis[6]
+			if axisStep then
+				local count, put = axis[4], axis[5]
+				put(b, at, math.min(math.round((px - min) / axisStep), count))
+				put(b, at + width, math.min(math.round((py - min) / axisStep), count))
+				put(b, at + width * 2, math.min(math.round((pz - min) / axisStep), count))
+			else
+				buffer.writef32(b, at, px)
+				buffer.writef32(b, at + 4, py)
+				buffer.writef32(b, at + 8, pz)
+			end
+			at += width * 3
+			local largest, p, q, r, sign = 0, y, z, w, x
+			local ax, ay, az, aw = math.abs(x), math.abs(y), math.abs(z), math.abs(w)
+			if ay > ax and ay >= az and ay >= aw then
+				largest, p, q, r, sign = 1, x, z, w, y
+			elseif az > ax and az > ay and az >= aw then
+				largest, p, q, r, sign = 2, x, y, w, z
+			elseif aw > ax and aw > ay and aw > az then
+				largest, p, q, r, sign = 3, x, y, z, w
+			end
 			local lowScale = steps[i + 5]
 			if lowScale then
-				flags += bits % 4 * steps[i + 3] + bits // 4 * lowScale
+				local scale = if sign < 0 then -WIDE_ROTATION_SCALE else WIDE_ROTATION_SCALE
+				local vp = math.clamp(math.round(p * scale), -65535, 65535)
+				local vq = math.clamp(math.round(q * scale), -65535, 65535)
+				local vr = math.clamp(math.round(r * scale), -65535, 65535)
+				buffer.writei16(b, at, vp // 2)
+				buffer.writei16(b, at + 2, vq // 2)
+				buffer.writei16(b, at + 4, vr // 2)
+				flags += largest * steps[i + 3] + (vp % 2 + vq % 2 * 2 + vr % 2 * 4) * lowScale
 			else
-				flags += bits * steps[i + 3]
+				local scale = if sign < 0 then -ROTATION_SCALE else ROTATION_SCALE
+				buffer.writei16(b, at, math.round(p * scale))
+				buffer.writei16(b, at + 2, math.round(q * scale))
+				buffer.writei16(b, at + 4, math.round(r * scale))
+				flags += largest * steps[i + 3]
 			end
 		else
 			local err, bits = packSteps(steps[i + 4], steps[i + 5], field, b, base)
@@ -1098,10 +1206,13 @@ end
 --- pass and writes its flag bytes once
 local function scoped(node: Node): Node
 	local flagBytes = math.ceil(node.bits / 8)
+	-- the padding left in the last flag byte: { cf = "CFrame", a = "boolean", b = "boolean",
+	-- c = "boolean" } uses 5 bits of its 1 byte, so the 3 spare bits make the rotation wide
 	widenRotations(node, flagBytes * 8 - node.bits, node.bits)
 	local flatPack: ((scope: PackScope, value: any) -> string?)? = nil
 	local flatWrite: FixedWrite? = nil
 	local total: number? = nil
+	-- only a fixed-size struct whose flags fit the u32 that writeFlags can write
 	if flatEnabled and node.nodes and node.size and node.bits <= 32 then
 		local steps = flatten(node, flagBytes, 0)
 		local fields = node.fields :: { [string]: Node }
@@ -1221,9 +1332,11 @@ local function compileStringNode(spec: string): Node
 	elseif name == "string" then
 		node = stringNode(min, max)
 	elseif name == "Vector3" or name == "Vector2" then
-		node = vectorNode(name, axisNode(min, max, step), axisPutter(min, max, step))
+		local width, put = axisPutter(min, max, step)
+		node = vectorNode(name, axisNode(min, max, step), width, put)
 	elseif name == "CFrame" then
-		node = cframeNode(axisNode(min, max, step), axisPutter(min, max, step))
+		local width, put, layout = axisPutter(min, max, step)
+		node = cframeNode(axisNode(min, max, step), width, put, layout)
 	elseif name == "any" then
 		node = slotNode(function(value)
 			return value ~= nil
@@ -1291,11 +1404,15 @@ local function canonical(spec: any): string
 end
 
 --- FNV-1a over a canonical form of the spec, which hashes the same on both sides
+--- (https://en.wikipedia.org/wiki/Fowler%E2%80%93Noll%E2%80%93Vo_hash_function)
 function codec.hash(spec: any): number
+	-- 2166136261 is the 32-bit FNV offset basis
 	local h = 2166136261
 	local text = canonical(spec)
 	for i = 1, #text do
 		h = bit32.bxor(h, string.byte(text, i))
+		-- h * 16777619 mod 2^32, with the FNV prime split as 2^24 + 403: h * 16777619 can pass 2^53,
+		-- where a double stops being exact, but the shift wraps and h * 403 stays under 2^41
 		h = (bit32.lshift(h, 24) + h * 403) % 4294967296
 	end
 	return h

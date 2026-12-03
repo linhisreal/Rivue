@@ -615,6 +615,95 @@ local function runTests()
 		assertTrue(angleBetween(rotations[2], some.cf) < 0.002, "a present optional CFrame widens too")
 	end
 
+	print("Test 18: the flat packer and the node path write the same bytes and errors")
+	do
+		local function packHex(c: any, value: any): string
+			local w = codec.writer()
+			local err = c.pack(w, value)
+			if err then
+				return `err:{err}`
+			end
+			return (
+				string.gsub(buffer.tostring(w:finish()), ".", function(ch)
+					return string.format("%02x", string.byte(ch))
+				end)
+			)
+		end
+
+		local weapons = { "Rifle", "Pistol", "Shotgun" }
+		local function pick(good: any, ...: any): any
+			if math.random() < 0.05 then
+				local bad = { ... }
+				return bad[math.random(1, #bad)]
+			end
+			return good
+		end
+		local function cframe(range: number): any
+			return pick(
+				randomCFrame(range),
+				CFrame.new(range * 3, 0, 0),
+				CFrame.new(0 / 0, 0, 0),
+				Vector3.new(1, 2, 3),
+				"x"
+			)
+		end
+
+		local schemas: { { any } } = {
+			{
+				{
+					cf = "CFrame -512..512 step 0.01",
+					hp = "integer 0..100",
+					crouch = "boolean",
+					sprint = "boolean",
+					weapon = "Rifle|Pistol|Shotgun",
+				},
+				function()
+					return {
+						cf = cframe(500),
+						hp = pick(math.random(0, 100), 101, 1.5, "x"),
+						crouch = pick(math.random() < 0.5, 1),
+						sprint = math.random() < 0.5,
+						weapon = pick(weapons[math.random(1, 3)], "Bow", 3),
+					}
+				end,
+			},
+			{
+				{ cf = "CFrame -512..512", on = "boolean" },
+				function()
+					return { cf = cframe(500), on = pick(true, "yes") }
+				end,
+			},
+			{
+				{ pos = { cf = "CFrame -64..64 step 0.05", on = "boolean" }, v = "Vector3 -10..10 step 0.5" },
+				function()
+					return {
+						pos = pick({ cf = cframe(60), on = true }, 5, { cf = CFrame.new(), on = true, extra = 1 }),
+						v = pick(Vector3.new(1, 2, 3), Vector3.new(11, 0, 0)),
+					}
+				end,
+			},
+			{
+				{ cfA = "CFrame -512..512 step 0.01", cfB = "CFrame -512..512 step 0.01", on = "boolean" },
+				function()
+					return { cfA = cframe(500), cfB = cframe(500), on = pick(false, 0) }
+				end,
+			},
+		}
+
+		math.randomseed(18)
+		for index, entry in schemas do
+			codec._flatForTest(true)
+			local flat = codec.compile(entry[1])
+			codec._flatForTest(false)
+			local nodePath = codec.compile(entry[1])
+			codec._flatForTest(true)
+			for i = 1, 300 do
+				local value = entry[2]()
+				assertEquals(packHex(flat, value), packHex(nodePath, value), `schema {index}, value {i}`)
+			end
+		end
+	end
+
 	print("\n========== REMOTE CODEC TESTS COMPLETE ==========\n")
 end
 
