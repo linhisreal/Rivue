@@ -1219,6 +1219,19 @@ function codec.packFramed(w: Writer, c: Codec, value: any): string?
 	return nil
 end
 
+--- a kind byte and an id in front of a framed payload; nothing is left behind when the payload is refused
+function codec.packEvent(w: Writer, kind: number, id: number, c: Codec, value: any): string?
+	local start = w.len
+	ensure(w, 1 + varintSize(id))
+	buffer.writeu8(w.buf, start, kind)
+	w.len = writeVarintAt(w.buf, start + 1, id)
+	local err = codec.packFramed(w, c, value)
+	if err then
+		w.len = start
+	end
+	return err
+end
+
 function codec.unpackFramed(r: Reader, c: Codec?): (any, string?)
 	local length = Reader.varint(r)
 	local sides = Reader.varint(r)

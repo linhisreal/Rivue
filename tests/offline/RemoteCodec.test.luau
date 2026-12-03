@@ -356,7 +356,26 @@ local function runTests()
 		assertTrue(r:done(), "and nothing is left over")
 	end
 
-	print("Test 15: fixed-layout schemas keep their exact bytes and errors")
+	print("Test 15: events are a kind byte and an id in front of a framed payload")
+	do
+		local c = codec.compile({ n = "integer 0..9" })
+		local framed = codec.writer()
+		codec.packFramed(framed, c, { n = 3 })
+		local w = codec.writer()
+		w:u8(1)
+		assertEquals(codec.packEvent(w, 7, 300, c, { n = 3 }), nil, "an event packs")
+		local expected = codec.writer()
+		expected:u8(1)
+		expected:u8(7)
+		expected:varint(300)
+		local head = buffer.tostring(expected:finish())
+		assertEquals(buffer.tostring(w:finish()), head .. buffer.tostring(framed:finish()), "header then payload")
+		local before = w.len
+		assertTrue(codec.packEvent(w, 7, 300, c, { n = 99 }) ~= nil, "a bad payload is refused")
+		assertEquals(w.len, before, "and leaves the writer as it was")
+	end
+
+	print("Test 16: fixed-layout schemas keep their exact bytes and errors")
 	do
 		local function packHex(spec: any, value: any): string
 			local w = codec.writer()

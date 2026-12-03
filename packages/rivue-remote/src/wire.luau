@@ -38,8 +38,37 @@ export type RemoteResponse = {
 
 local wire = {}
 
+-- # wire format
+--
+-- a batch is fired as (buf, values, instances): a buffer, plus side arrays for what a buffer can't
+-- hold (strings and tables go in values, Instances in instances); an empty one isn't sent, and
+-- false stands in for values when only instances are
+--
+--   batch  ::= [u16 frame (0..65535)][u8 flags] entry*      flags: 1 = broadcast
+--   varint ::= 7 bits a byte, low bits first, high bit set on all but the last byte (at most 5)
+--   slot   ::= [u8 0] nil | [u8 1] next value | [u8 2] next value, an Instance wrapped as { inst }
+--   framed ::= [varint length][varint values * 128 + instances] payload    (see codec.packFramed)
+--
+-- every entry starts with a u8 kind, and ids are varints:
+--
+--   1 typed event    [kind][name id] framed
+--   2 event          [kind][name id] slot
+--   3 request        [kind][action id, or 0 and the name as the next value][req id, 0 for a fire]
+--                    then [u8 0] slot or [u8 1] framed
+--   4 response       [kind][req id][u8 ok] slot
+--   5 state full     [kind][name id][version] slot
+--   6 state delta    [kind][name id][version][base version], the delta table as the next value
+--   7 state removed  [kind][name id]
+--   8 marker         [kind][how many broadcast entries this player must apply first]
+--   9 named event    [kind], the name as the next value, then slot; clients read it, but nothing
+--                    here sends it anymore
+--
+-- clients only ever send kind 3, and the server drops a client batch holding anything else
+-- unreliable sends skip all of this and fire (name, payload) on the UnreliableRemoteEvent
+
 const CLIENT_WAIT_TIMEOUT = 5
 const DEFAULT_REQUEST_TIMEOUT = 10
+-- every batch starts with a u16 frame number and a flags byte
 const HEADER_SIZE = 3
 const POOL_LIMIT = 256
 const FLUSH_INTERVAL = 1 / 60
@@ -755,6 +784,7 @@ flushServer = function()
 	if next(outbox) == nil and not broadcastBatch then
 		return
 	end
+	-- wraps, since it's written as a u16
 	frame = (frame + 1) % 65536
 	local pending = outbox
 	local shared = broadcastBatch
@@ -817,8 +847,7 @@ local function broadcastEntry(): Writer
 	return w :: Writer
 end
 
-local function writeEvent(w: Writer, name: string, payload: unknown): string?
-	local typed = eventCodecs[name]
+local function writeEvent(w: Writer, name: string, payload: unknown, typed: Codec?): string?
 	if not typed then
 		local id = wire.nameId(name, 0)
 		w:u8(KIND_EVENT)
@@ -826,23 +855,15 @@ local function writeEvent(w: Writer, name: string, payload: unknown): string?
 		w:valueSlot(payload)
 		return nil
 	end
-	local id = wire.nameId(name, typed.hash)
-	local len = w.len
-	w:u8(KIND_TYPED_EVENT)
-	w:varint(id)
-	local err = codec.packFramed(w, typed, payload)
-	if err then
-		w.len = len
-	end
-	return err
+	return codec.packEvent(w, KIND_TYPED_EVENT, wire.nameId(name, typed.hash), typed, payload)
 end
 
-local function enqueue(player: Player, name: string, payload: unknown): string?
+local function enqueue(player: Player, name: string, payload: unknown, typed: Codec?): string?
 	local existing = outbox[player]
 	local len = if existing then existing.len else HEADER_SIZE
 	local marked = markedUpTo[player]
 	local w = outboxFor(player)
-	local err = writeEvent(w, name, payload)
+	local err = writeEvent(w, name, payload, typed)
 	if err then
 		w.len = len
 		markedUpTo[player] = marked
@@ -877,26 +898,27 @@ function wire.queueResponse(player: Player, reqId: number, ok: boolean, value: u
 	w:valueSlot(value)
 end
 
-local function checkSend(fnName: string, name: unknown, payload: unknown): string?
+local function checkSend(fnName: string, name: unknown, payload: unknown): (string?, Codec?)
 	if not RunService:IsServer() then
 		error(`[RivueRemote] {fnName}() runs on the server`, 3)
 	end
 	if type(name) ~= "string" or #name == 0 then
 		error(`[RivueRemote] {fnName}() needs an event name`, 3)
 	end
-	if eventCodecs[name] then
-		return nil
+	local typed = eventCodecs[name]
+	if typed then
+		return nil, typed
 	end
 	local valid, validErr = validatePayload(payload)
 	if not valid then
 		warn(`[RivueRemote] {fnName}("{name}") wasn't sent: {validErr}`)
-		return validErr
+		return validErr, nil
 	end
-	return nil
+	return nil, nil
 end
 
 function wire.send(player: Player, name: string, payload: unknown, options: SendOptions?): string?
-	local err = checkSend("send", name, payload)
+	local err, typed = checkSend("send", name, payload)
 	if err then
 		return err
 	end
@@ -904,7 +926,7 @@ function wire.send(player: Player, name: string, payload: unknown, options: Send
 		getUnreliableEvent():FireClient(player, name, payload)
 		return nil
 	end
-	local packErr = enqueue(player, name, payload)
+	local packErr = enqueue(player, name, payload, typed)
 	if packErr then
 		warn(`[RivueRemote] send("{name}") wasn't sent: {packErr}`)
 	end
@@ -912,7 +934,7 @@ function wire.send(player: Player, name: string, payload: unknown, options: Send
 end
 
 function wire.sendAll(name: string, payload: unknown, options: SendOptions?): string?
-	local err = checkSend("sendAll", name, payload)
+	local err, typed = checkSend("sendAll", name, payload)
 	if err then
 		return err
 	end
@@ -920,7 +942,7 @@ function wire.sendAll(name: string, payload: unknown, options: SendOptions?): st
 		getUnreliableEvent():FireAllClients(name, payload)
 		return nil
 	end
-	local packErr = writeEvent(broadcastEntry(), name, payload)
+	local packErr = writeEvent(broadcastEntry(), name, payload, typed)
 	if packErr then
 		broadcastCount -= 1
 		local shared = broadcastBatch
