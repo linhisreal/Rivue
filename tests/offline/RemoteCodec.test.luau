@@ -504,11 +504,11 @@ local function runTests()
 
 		local expected: { [string]: string } = {
 			["Q identity"] = "07c800c80000c80000c8000000000000004d04;v0;i0",
-			["Q turned about y"] = "05c8d2cc00dac500303d0100000000ff7f4d04;v0;i0",
-			["Q turned about x, negative"] = "04c8010000ffc700f0a00000000000ff7f4d04;v0;i0",
-			["Q turned about z"] = "0ac864c800c8c8002cc9000000000001804d04;v0;i0",
-			["F turned about y"] = "05c8a47045410000b0c00000964300000000ff7f4d04;v0;i0",
-			["F turned about z"] = "06c80000803f00000040000040400000000001804d01;v0;i0",
+			["Q turned about y"] = "45c8d2cc00dac500303d0100000000ff7f4d04;v0;i0",
+			["Q turned about x, negative"] = "44c8010000ffc700f0a00000000000ff7f4d04;v0;i0",
+			["Q turned about z"] = "4ac864c800c8c8002cc9000000000000804d04;v0;i0",
+			["F turned about y"] = "45c8a47045410000b0c00000964300000000ff7f4d04;v0;i0",
+			["F turned about z"] = "46c80000803f00000040000040400000000000804d01;v0;i0",
 			["snapshot"] = "081e805a0ce8430620ac01825a825a825ae7030402;v0;i0",
 			["nested"] = "0307001527;v0;i0",
 			["unbounded"] = "00000054346f9dc19a9999999999b93f25000080be0000803f;v0;i0",
@@ -539,6 +539,80 @@ local function runTests()
 		for _, case in cases do
 			assertEquals(packHex(case[2], case[3]), expected[case[1]], case[1])
 		end
+	end
+
+	print("Test 17: rotations take 17 bits when their scope has spare flag bits")
+	do
+		local function roundTripBytes(spec: any, value: any): (any, string)
+			local c = codec.compile(spec)
+			local w = codec.writer()
+			local err = c.pack(w, value)
+			assert(err == nil, `pack failed: {err}`)
+			local packed = w:finish()
+			local hex = string.gsub(buffer.tostring(packed), ".", function(ch)
+				return string.format("%02x", string.byte(ch))
+			end)
+			return c.unpack(codec.reader(packed, w.values, w.instances)), hex
+		end
+
+		local half = math.sqrt(0.5)
+		local nearHalfTurn = math.rad(179.9) / 2
+		local rotations = {
+			CFrame.new(1, 2, 3),
+			CFrame.new(0, 0, 0, half, 0, 0, half),
+			CFrame.new(0, 0, 0, 0, half, 0, half),
+			CFrame.new(0, 0, 0, 0, 0, half, half),
+			CFrame.new(5, 0, 0, math.sin(nearHalfTurn), 0, 0, math.cos(nearHalfTurn)),
+			CFrame.new(
+				0,
+				5,
+				0,
+				math.sin(nearHalfTurn) * half,
+				math.sin(nearHalfTurn) * half,
+				0,
+				math.cos(nearHalfTurn)
+			),
+		}
+		for _ = 1, 200 do
+			table.insert(rotations, randomCFrame(500))
+		end
+
+		local wide = { cf = "CFrame -512..512 step 0.01", on = "boolean" }
+		local worst = 0
+		for _, cf in rotations do
+			local out = roundTripBytes(wide, { cf = cf, on = true })
+			worst = math.max(worst, angleBetween(cf, out.cf))
+		end
+		assertTrue(worst < 0.002, `a scope with spare flag bits keeps rotations within 0.002 degrees, got {worst}`)
+
+		local full = { cf = "CFrame -512..512 step 0.01" }
+		local fullValue: { [string]: any } = { cf = CFrame.new(1, 2, 3, 0, half, 0, half) }
+		for i = 1, 6 do
+			full[`b{i}`] = "boolean"
+			fullValue[`b{i}`] = i % 2 == 0
+		end
+		local fullOut, fullHex = roundTripBytes(full, fullValue)
+		assertEquals(fullHex, "6a64c800c8c8002cc90000000000ff7f", "a full flags byte keeps today's 16-bit bytes")
+		assertTrue(angleBetween(fullValue.cf, fullOut.cf) < 0.0037, "and today's accuracy")
+
+		local two = { cfA = "CFrame -512..512 step 0.01", cfB = "CFrame -512..512 step 0.01", on = "boolean" }
+		local worstA, worstB = 0, 0
+		for i = 1, 100 do
+			local a, b = rotations[i], rotations[i + 100]
+			local out, hex = roundTripBytes(two, { cfA = a, cfB = b, on = false })
+			worstA = math.max(worstA, angleBetween(a, out.cfA))
+			worstB = math.max(worstB, angleBetween(b, out.cfB))
+			assertEquals(#hex, 62, "two CFrames still pack into 31 bytes")
+		end
+		assertTrue(worstA < 0.002, `with 3 spare bits only the first CFrame widens, got {worstA}`)
+		assertTrue(worstB < 0.0037, `and the second keeps 16 bits, got {worstB}`)
+
+		local optional = { cf = "CFrame? -8..8 step 0.01", on = "boolean" }
+		local none, noneHex = roundTripBytes(optional, { on = true })
+		assertEquals(none.cf, nil, "a missing optional CFrame stays missing")
+		assertEquals(noneHex, "02", "and its flags byte is unchanged")
+		local some = roundTripBytes(optional, { cf = rotations[2], on = true })
+		assertTrue(angleBetween(rotations[2], some.cf) < 0.002, "a present optional CFrame widens too")
 	end
 
 	print("\n========== REMOTE CODEC TESTS COMPLETE ==========\n")

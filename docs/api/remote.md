@@ -353,6 +353,10 @@ schema, so they take a few bytes instead of a whole table:
 | Instances | none in the buffer | the Instance, or `nil` if it didn't reach this client |
 | other datatypes, `"any"`, functions | sent as plain values next to the packed bytes | as sent |
 
+Booleans, optional fields and CFrames share a few flag bits, rounded up to whole bytes. Every
+3 bits left over give one CFrame a finer rotation, within 0.002 degrees instead of 0.004, at no
+extra size. `{ cf = "CFrame", hit = "boolean" }` uses 3 of its 8 bits, so `cf` gets the finer one.
+
 > [!WARNING]
 > A stepped value is rounded, so send absolute values, never small amounts to add up. A position
 > that moves `+0.004` studs a frame rounds to `0` every time and never moves on the client. Send

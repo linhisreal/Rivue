@@ -14,6 +14,7 @@ const OUT_OF_RANGE = "out_of_range"
 const INVALID = "invalid"
 const DEFAULT_MAX_LENGTH = 256
 const ROTATION_SCALE = 32767 * math.sqrt(2)
+const WIDE_ROTATION_SCALE = 65535 * math.sqrt(2)
 const STEP_WRITE = 1
 const STEP_INTEGER = 2
 const STEP_BOOLEAN = 3
@@ -308,7 +309,7 @@ type PackScope = { w: Writer, flagAt: number, bit: number }
 type UnpackScope = { r: Reader, flagAt: number, bit: number }
 
 --- writes a value whose encoded size never changes, into room the caller already made; returns an error or the
---- value of the node's flag bits
+--- value of the node's flag bits (a wide rotation adds its 3 low bits above its own 2, as low * 4)
 type FixedWrite = (b: buffer, at: number, value: any) -> (string?, number)
 
 type Node = {
@@ -320,6 +321,10 @@ type Node = {
 	fields: { [string]: Node }?,
 	keys: { string }?,
 	nodes: { Node }?,
+	inner: Node?,
+	rotation: boolean?,
+	--- scope bit where a wide rotation keeps its 3 low bits; nil for a 16-bit rotation
+	wideAt: number?,
 	pack: (scope: PackScope, value: any) -> string?,
 	unpack: (scope: UnpackScope) -> any,
 }
@@ -354,6 +359,21 @@ local function getBits(scope: UnpackScope, count: number): number
 		end
 		scope.bit += 1
 	end
+	return value
+end
+
+local function setBitsAt(scope: PackScope, bit: number, value: number, count: number)
+	local saved = scope.bit
+	scope.bit = bit
+	setBits(scope, value, count)
+	scope.bit = saved
+end
+
+local function getBitsAt(scope: UnpackScope, bit: number, count: number): number
+	local saved = scope.bit
+	scope.bit = bit
+	local value = getBits(scope, count)
+	scope.bit = saved
 	return value
 end
 
@@ -694,12 +714,58 @@ end
 ---   [px][py][pz][i16 a][i16 b][i16 c]  +2 flag bits: which part was left out (0 = x, 1 = y, 2 = z, 3 = w)
 --- signs flip so the left-out part is always positive, and the other three are within ±1/√2, so
 --- ROTATION_SCALE (32767 * √2) spreads them over the whole i16 range
+--- a wide rotation, which its scope picks when 3 flag bits are spare, keeps each part to 17 bits:
+---   v = round(part * 65535 * √2), -65535..65535; the i16 holds v // 2 and flag bit wideAt + k holds v % 2
+---   (k = 0, 1, 2 for a, b, c), which halves the worst rotation error from ~0.0036 to ~0.0019 degrees
+local function writeRotation(
+	b: buffer,
+	at: number,
+	x: number,
+	y: number,
+	z: number,
+	w: number,
+	wide: boolean
+): (number, number)
+	local largest, p, q, r, sign = 0, y, z, w, x
+	local ax, ay, az, aw = math.abs(x), math.abs(y), math.abs(z), math.abs(w)
+	if ay > ax and ay >= az and ay >= aw then
+		largest, p, q, r, sign = 1, x, z, w, y
+	elseif az > ax and az > ay and az >= aw then
+		largest, p, q, r, sign = 2, x, y, w, z
+	elseif aw > ax and aw > ay and aw > az then
+		largest, p, q, r, sign = 3, x, y, z, w
+	end
+	if not wide then
+		local scale = if sign < 0 then -ROTATION_SCALE else ROTATION_SCALE
+		buffer.writei16(b, at, math.round(p * scale))
+		buffer.writei16(b, at + 2, math.round(q * scale))
+		buffer.writei16(b, at + 4, math.round(r * scale))
+		return largest, 0
+	end
+	-- a matrix that is a hair off orthonormal can push a part just past 1/√2, past what 17 bits hold
+	local scale = if sign < 0 then -WIDE_ROTATION_SCALE else WIDE_ROTATION_SCALE
+	local vp = math.clamp(math.round(p * scale), -65535, 65535)
+	local vq = math.clamp(math.round(q * scale), -65535, 65535)
+	local vr = math.clamp(math.round(r * scale), -65535, 65535)
+	buffer.writei16(b, at, vp // 2)
+	buffer.writei16(b, at + 2, vq // 2)
+	buffer.writei16(b, at + 4, vr // 2)
+	return largest, vp % 2 + vq % 2 * 2 + vr % 2 * 4
+end
+
 local function cframeNode(axis: Node, axisBytes: number?, put: AxisPut?): Node
+	local node: Node = {
+		bits = 2,
+		rotation = true,
+		pack = nil :: any,
+		unpack = nil :: any,
+	}
 	local fused: ((scope: PackScope, value: any) -> string?)? = nil
 	local size: number? = nil
 	local write: FixedWrite? = nil
 	if axisBytes and put then
-		size = axisBytes * 3 + 6
+		local fullSize = axisBytes * 3 + 6
+		size = fullSize
 		local function writeCFrame(buf: buffer, at: number, value: any): (string?, number)
 			if typeof(value) ~= "CFrame" then
 				return INVALID, 0
@@ -712,76 +778,78 @@ local function cframeNode(axis: Node, axisBytes: number?, put: AxisPut?): Node
 			if not (isFiniteNumber(x) and isFiniteNumber(y) and isFiniteNumber(z) and isFiniteNumber(qw)) then
 				return OUT_OF_RANGE, 0
 			end
-			local largest, a, b, c, sign = 0, y, z, qw, x
-			local ax, ay, az, aw = math.abs(x), math.abs(y), math.abs(z), math.abs(qw)
-			if ay > ax and ay >= az and ay >= aw then
-				largest, a, b, c, sign = 1, x, z, qw, y
-			elseif az > ax and az > ay and az >= aw then
-				largest, a, b, c, sign = 2, x, y, qw, z
-			elseif aw > ax and aw > ay and aw > az then
-				largest, a, b, c, sign = 3, x, y, z, qw
-			end
-			local scale = if sign < 0 then -ROTATION_SCALE else ROTATION_SCALE
-			at += axisBytes * 3
-			buffer.writei16(buf, at, math.round(a * scale))
-			buffer.writei16(buf, at + 2, math.round(b * scale))
-			buffer.writei16(buf, at + 4, math.round(c * scale))
-			return nil, largest
+			local largest, low = writeRotation(buf, at + axisBytes * 3, x, y, z, qw, node.wideAt ~= nil)
+			return nil, largest + low * 4
 		end
 		write = writeCFrame
-		fused = packWith(size :: number, 2, writeCFrame)
-	end
-	return {
-		bits = 2,
-		size = size,
-		write = write,
-		pack = fused
-			or function(scope: PackScope, value: any): string?
-				if typeof(value) ~= "CFrame" then
-					return INVALID
-				end
-				local px, py, pz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = (value :: CFrame):GetComponents()
-				local err = axis.pack(scope, px) or axis.pack(scope, py) or axis.pack(scope, pz)
-				if err then
-					return err
-				end
-				local x, y, z, w = quaternionOf(r00, r01, r02, r10, r11, r12, r20, r21, r22)
-				if not (isFiniteNumber(x) and isFiniteNumber(y) and isFiniteNumber(z) and isFiniteNumber(w)) then
-					return OUT_OF_RANGE
-				end
-				local largest, a, b, c, sign = 0, y, z, w, x
-				local ax, ay, az, aw = math.abs(x), math.abs(y), math.abs(z), math.abs(w)
-				if ay > ax and ay >= az and ay >= aw then
-					largest, a, b, c, sign = 1, x, z, w, y
-				elseif az > ax and az > ay and az >= aw then
-					largest, a, b, c, sign = 2, x, y, w, z
-				elseif aw > ax and aw > ay and aw > az then
-					largest, a, b, c, sign = 3, x, y, z, w
-				end
-				local scale = if sign < 0 then -ROTATION_SCALE else ROTATION_SCALE
-				Writer.i16(scope.w, math.round(a * scale))
-				Writer.i16(scope.w, math.round(b * scale))
-				Writer.i16(scope.w, math.round(c * scale))
-				setBits(scope, largest, 2)
-				return nil
-			end,
-		unpack = function(scope)
-			local px, py, pz = axis.unpack(scope), axis.unpack(scope), axis.unpack(scope)
-			local a = Reader.i16(scope.r) / ROTATION_SCALE
-			local b = Reader.i16(scope.r) / ROTATION_SCALE
-			local c = Reader.i16(scope.r) / ROTATION_SCALE
-			local rest = math.sqrt(math.max(0, 1 - a * a - b * b - c * c))
-			local largest = getBits(scope, 2)
-			if largest == 0 then
-				return CFrame.new(px, py, pz, rest, a, b, c)
-			elseif largest == 1 then
-				return CFrame.new(px, py, pz, a, rest, b, c)
-			elseif largest == 2 then
-				return CFrame.new(px, py, pz, a, b, rest, c)
+		fused = function(scope: PackScope, value: any): string?
+			local w = scope.w
+			ensure(w, fullSize)
+			local err, flags = writeCFrame(w.buf, w.len, value)
+			if err then
+				return err
 			end
-			return CFrame.new(px, py, pz, a, b, c, rest)
-		end,
-	}
+			w.len += fullSize
+			setBits(scope, flags % 4, 2)
+			local wideAt = node.wideAt
+			if wideAt then
+				setBitsAt(scope, wideAt, flags // 4, 3)
+			end
+			return nil
+		end
+	end
+	node.size = size
+	node.write = write
+	node.pack = fused
+		or function(scope: PackScope, value: any): string?
+			if typeof(value) ~= "CFrame" then
+				return INVALID
+			end
+			local px, py, pz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = (value :: CFrame):GetComponents()
+			local err = axis.pack(scope, px) or axis.pack(scope, py) or axis.pack(scope, pz)
+			if err then
+				return err
+			end
+			local x, y, z, qw = quaternionOf(r00, r01, r02, r10, r11, r12, r20, r21, r22)
+			if not (isFiniteNumber(x) and isFiniteNumber(y) and isFiniteNumber(z) and isFiniteNumber(qw)) then
+				return OUT_OF_RANGE
+			end
+			local w = scope.w
+			ensure(w, 6)
+			local wideAt = node.wideAt
+			local largest, low = writeRotation(w.buf, w.len, x, y, z, qw, wideAt ~= nil)
+			w.len += 6
+			setBits(scope, largest, 2)
+			if wideAt then
+				setBitsAt(scope, wideAt, low, 3)
+			end
+			return nil
+		end
+	node.unpack = function(scope: UnpackScope): any
+		local px, py, pz = axis.unpack(scope), axis.unpack(scope), axis.unpack(scope)
+		local hp, hq, hr = Reader.i16(scope.r), Reader.i16(scope.r), Reader.i16(scope.r)
+		local largest = getBits(scope, 2)
+		local a, b, c
+		local wideAt = node.wideAt
+		if wideAt then
+			local low = getBitsAt(scope, wideAt, 3)
+			a = (hp * 2 + low % 2) / WIDE_ROTATION_SCALE
+			b = (hq * 2 + low // 2 % 2) / WIDE_ROTATION_SCALE
+			c = (hr * 2 + low // 4) / WIDE_ROTATION_SCALE
+		else
+			a, b, c = hp / ROTATION_SCALE, hq / ROTATION_SCALE, hr / ROTATION_SCALE
+		end
+		local rest = math.sqrt(math.max(0, 1 - a * a - b * b - c * c))
+		if largest == 0 then
+			return CFrame.new(px, py, pz, rest, a, b, c)
+		elseif largest == 1 then
+			return CFrame.new(px, py, pz, a, rest, b, c)
+		elseif largest == 2 then
+			return CFrame.new(px, py, pz, a, b, rest, c)
+		end
+		return CFrame.new(px, py, pz, a, b, c, rest)
+	end
+	return node
 end
 
 local function instanceNode(className: string, check: ((unknown) -> boolean)?, optional: boolean): Node
@@ -826,6 +894,7 @@ end
 local function optionalNode(inner: Node): Node
 	return {
 		bits = 1 + inner.bits,
+		inner = inner,
 		pack = function(scope, value)
 			setBit(scope, value ~= nil)
 			return if value == nil then nil else inner.pack(scope, value)
@@ -896,7 +965,8 @@ local function flatten(node: Node, offset: number, bit: number): ({ any }, numbe
 		if inline then
 			step = { inline[1], key, offset, 2 ^ bit, inline[2] or false, inline[3] or false, inline[4] or false }
 		elseif field.write then
-			step = { STEP_WRITE, key, offset, 2 ^ bit, field.write, false, false }
+			local wideAt = field.wideAt
+			step = { STEP_WRITE, key, offset, 2 ^ bit, field.write, if wideAt then 2 ^ wideAt else false, false }
 		end
 		if field.write then
 			offset += field.size :: number
@@ -965,7 +1035,12 @@ local function packSteps(
 			if err then
 				return err, 0
 			end
-			flags += bits * steps[i + 3]
+			local lowScale = steps[i + 5]
+			if lowScale then
+				flags += bits % 4 * steps[i + 3] + bits // 4 * lowScale
+			else
+				flags += bits * steps[i + 3]
+			end
 		else
 			local err, bits = packSteps(steps[i + 4], steps[i + 5], field, b, base)
 			if err then
@@ -989,14 +1064,45 @@ local function writeFlags(b: buffer, at: number, flags: number, flagBytes: numbe
 	end
 end
 
+--- off only in tests that check the flat packer against the node path
+local flatEnabled = true
+
+function codec._flatForTest(on: boolean)
+	flatEnabled = on
+end
+
+--- hands each rotation in the scope 3 of its spare flag bits, in traversal order, while they last
+--- the bits go after every field's own bits, so nothing else moves; list items have their own scope
+local function widenRotations(node: Node, spare: number, nextBit: number): (number, number)
+	if node.rotation then
+		if spare < 3 then
+			return spare, nextBit
+		end
+		node.wideAt = nextBit
+		return spare - 3, nextBit + 3
+	end
+	local inner = node.inner
+	if inner then
+		return widenRotations(inner, spare, nextBit)
+	end
+	local fields = node.nodes
+	if fields then
+		for _, field in fields do
+			spare, nextBit = widenRotations(field, spare, nextBit)
+		end
+	end
+	return spare, nextBit
+end
+
 --- reusing the scope is safe because a schema can't nest a node inside itself; a fixed-size struct packs in one
 --- pass and writes its flag bytes once
 local function scoped(node: Node): Node
 	local flagBytes = math.ceil(node.bits / 8)
+	widenRotations(node, flagBytes * 8 - node.bits, node.bits)
 	local flatPack: ((scope: PackScope, value: any) -> string?)? = nil
 	local flatWrite: FixedWrite? = nil
 	local total: number? = nil
-	if node.nodes and node.size and node.bits <= 32 then
+	if flatEnabled and node.nodes and node.size and node.bits <= 32 then
 		local steps = flatten(node, flagBytes, 0)
 		local fields = node.fields :: { [string]: Node }
 		local size = flagBytes + (node.size :: number)
