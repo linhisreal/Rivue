@@ -301,9 +301,18 @@ end
 type PackScope = { w: Writer, flagAt: number, bit: number }
 type UnpackScope = { r: Reader, flagAt: number, bit: number }
 
+--- writes a value whose encoded size never changes, into room the caller already made; returns an error or the
+--- value of the node's flag bits
+type FixedWrite = (b: buffer, at: number, value: any) -> (string?, number)
+
 type Node = {
 	bits: number,
 	isInstance: boolean?,
+	size: number?,
+	write: FixedWrite?,
+	fields: { [string]: Node }?,
+	keys: { string }?,
+	nodes: { Node }?,
 	pack: (scope: PackScope, value: any) -> string?,
 	unpack: (scope: UnpackScope) -> any,
 }
@@ -341,6 +350,22 @@ local function getBits(scope: UnpackScope, count: number): number
 	return value
 end
 
+local function packWith(size: number, bits: number, write: FixedWrite): (scope: PackScope, value: any) -> string?
+	return function(scope: PackScope, value: any): string?
+		local w = scope.w
+		ensure(w, size)
+		local err, flags = write(w.buf, w.len, value)
+		if err then
+			return err
+		end
+		w.len += size
+		if bits > 0 then
+			setBits(scope, flags, bits)
+		end
+		return nil
+	end
+end
+
 local function bytesFor(largest: number): number?
 	if largest <= 0xFF then
 		return 1
@@ -354,7 +379,6 @@ local function bytesFor(largest: number): number?
 	return nil
 end
 
-local writers: { (Writer, number) -> () } = { Writer.u8, Writer.u16, Writer.u24, Writer.u32 }
 local readers: { (Reader) -> number } = { Reader.u8, Reader.u16, Reader.u24, Reader.u32 }
 
 local function writeu24(b: buffer, at: number, n: number)
@@ -400,23 +424,27 @@ end
 
 local function integerNode(min: number, max: number): Node
 	local width = if min > -math.huge and max < math.huge then bytesFor(max - min) else nil
-	local write = if width then writers[width] else nil
+	local put = if width then rawWriters[width] else nil
 	local read = if width then readers[width] else nil
+	local function write(b: buffer, at: number, value: any): (string?, number)
+		if type(value) ~= "number" then
+			return INVALID, 0
+		elseif not isFiniteNumber(value) or value % 1 ~= 0 or value < min or value > max then
+			return OUT_OF_RANGE, 0
+		end
+		if put then
+			put(b, at, value - min)
+		else
+			buffer.writef64(b, at, value)
+		end
+		return nil, 0
+	end
+	local size = width or 8
 	return {
 		bits = 0,
-		pack = function(scope, value)
-			if type(value) ~= "number" then
-				return INVALID
-			elseif not isFiniteNumber(value) or value % 1 ~= 0 or value < min or value > max then
-				return OUT_OF_RANGE
-			end
-			if write then
-				write(scope.w, value - min)
-			else
-				Writer.f64(scope.w, value)
-			end
-			return nil
-		end,
+		size = size,
+		write = write,
+		pack = packWith(size, 0, write),
 		unpack = function(scope)
 			local value = if read then read(scope.r) + min else Reader.f64(scope.r)
 			if value % 1 ~= 0 or value < min or value > max then
@@ -431,23 +459,27 @@ end
 local function numberNode(min: number, max: number, step: number?): Node
 	local steps = if step then math.ceil((max - min) / step - 1e-9) else nil
 	local width = if steps then bytesFor(steps) else nil
-	local write = if width then writers[width] else nil
+	local put = if width then rawWriters[width] else nil
 	local read = if width then readers[width] else nil
+	local function write(b: buffer, at: number, value: any): (string?, number)
+		if type(value) ~= "number" then
+			return INVALID, 0
+		elseif not isFiniteNumber(value) or value < min or value > max then
+			return OUT_OF_RANGE, 0
+		end
+		if put and step then
+			put(b, at, math.min(math.round((value - min) / step), steps :: number))
+		else
+			buffer.writef64(b, at, value)
+		end
+		return nil, 0
+	end
+	local size = width or 8
 	return {
 		bits = 0,
-		pack = function(scope, value)
-			if type(value) ~= "number" then
-				return INVALID
-			elseif not isFiniteNumber(value) or value < min or value > max then
-				return OUT_OF_RANGE
-			end
-			if write and step then
-				write(scope.w, math.min(math.round((value - min) / step), steps :: number))
-			else
-				Writer.f64(scope.w, value)
-			end
-			return nil
-		end,
+		size = size,
+		write = write,
+		pack = packWith(size, 0, write),
 		unpack = function(scope)
 			if read and step then
 				local index = read(scope.r)
@@ -488,8 +520,17 @@ local function axisNode(min: number, max: number, step: number?): Node
 	}
 end
 
+local function writeBoolean(_b: buffer, _at: number, value: any): (string?, number)
+	if type(value) ~= "boolean" then
+		return INVALID, 0
+	end
+	return nil, if value then 1 else 0
+end
+
 local booleanNode: Node = {
 	bits = 1,
+	size = 0,
+	write = writeBoolean,
 	pack = function(scope, value)
 		if type(value) ~= "boolean" then
 			return INVALID
@@ -538,19 +579,22 @@ local function choiceNode(spec: string, list: { string }): Node
 	for i, choice in list do
 		indexOf[choice] = i
 	end
+	local function write(b: buffer, at: number, value: any): (string?, number)
+		if type(value) ~= "string" then
+			return INVALID, 0
+		end
+		local index = indexOf[value]
+		if not index then
+			return OUT_OF_RANGE, 0
+		end
+		buffer.writeu8(b, at, index)
+		return nil, 0
+	end
 	return {
 		bits = 0,
-		pack = function(scope, value)
-			if type(value) ~= "string" then
-				return INVALID
-			end
-			local index = indexOf[value]
-			if not index then
-				return OUT_OF_RANGE
-			end
-			Writer.u8(scope.w, index)
-			return nil
-		end,
+		size = 1,
+		write = write,
+		pack = packWith(1, 0, write),
 		unpack = function(scope)
 			return list[Reader.u8(scope.r)] or error(MALFORMED, 0)
 		end,
@@ -560,24 +604,24 @@ end
 local function vectorNode(kind: string, axis: Node, axisBytes: number?, put: AxisPut?): Node
 	local hasZ = kind == "Vector3"
 	local pack: (scope: PackScope, value: any) -> string?
+	local size: number? = nil
+	local write: FixedWrite? = nil
 	if axisBytes and put then
-		local size = axisBytes * (if hasZ then 3 else 2)
-		pack = function(scope: PackScope, value: any): string?
+		size = axisBytes * (if hasZ then 3 else 2)
+		local function writeVector(b: buffer, at: number, value: any): (string?, number)
 			if typeof(value) ~= kind then
-				return INVALID
+				return INVALID, 0
 			end
-			local w = scope.w
-			ensure(w, size)
-			local b, at = w.buf, w.len
 			if not put(b, at, value.X) or not put(b, at + axisBytes, value.Y) then
-				return OUT_OF_RANGE
+				return OUT_OF_RANGE, 0
 			end
 			if hasZ and not put(b, at + axisBytes * 2, value.Z) then
-				return OUT_OF_RANGE
+				return OUT_OF_RANGE, 0
 			end
-			w.len = at + size
-			return nil
+			return nil, 0
 		end
+		write = writeVector
+		pack = packWith(size :: number, 0, writeVector)
 	else
 		pack = function(scope: PackScope, value: any): string?
 			if typeof(value) ~= kind then
@@ -590,6 +634,8 @@ local function vectorNode(kind: string, axis: Node, axisBytes: number?, put: Axi
 	end
 	return {
 		bits = 0,
+		size = size,
+		write = write,
 		pack = pack,
 		unpack = function(scope)
 			local x, y = axis.unpack(scope), axis.unpack(scope)
@@ -631,22 +677,21 @@ end
 --- the rotation is a quaternion with its largest part left out and rebuilt, the "smallest three" trick
 local function cframeNode(axis: Node, axisBytes: number?, put: AxisPut?): Node
 	local fused: ((scope: PackScope, value: any) -> string?)? = nil
+	local size: number? = nil
+	local write: FixedWrite? = nil
 	if axisBytes and put then
-		local size = axisBytes * 3 + 6
-		fused = function(scope: PackScope, value: any): string?
+		size = axisBytes * 3 + 6
+		local function writeCFrame(buf: buffer, at: number, value: any): (string?, number)
 			if typeof(value) ~= "CFrame" then
-				return INVALID
+				return INVALID, 0
 			end
 			local px, py, pz, r00, r01, r02, r10, r11, r12, r20, r21, r22 = (value :: CFrame):GetComponents()
-			local w = scope.w
-			ensure(w, size)
-			local buf, at = w.buf, w.len
 			if not put(buf, at, px) or not put(buf, at + axisBytes, py) or not put(buf, at + axisBytes * 2, pz) then
-				return OUT_OF_RANGE
+				return OUT_OF_RANGE, 0
 			end
 			local x, y, z, qw = quaternionOf(r00, r01, r02, r10, r11, r12, r20, r21, r22)
 			if not (isFiniteNumber(x) and isFiniteNumber(y) and isFiniteNumber(z) and isFiniteNumber(qw)) then
-				return OUT_OF_RANGE
+				return OUT_OF_RANGE, 0
 			end
 			local largest, a, b, c, sign = 0, y, z, qw, x
 			local ax, ay, az, aw = math.abs(x), math.abs(y), math.abs(z), math.abs(qw)
@@ -662,13 +707,15 @@ local function cframeNode(axis: Node, axisBytes: number?, put: AxisPut?): Node
 			buffer.writei16(buf, at, math.round(a * scale))
 			buffer.writei16(buf, at + 2, math.round(b * scale))
 			buffer.writei16(buf, at + 4, math.round(c * scale))
-			w.len = at + 6
-			setBits(scope, largest, 2)
-			return nil
+			return nil, largest
 		end
+		write = writeCFrame
+		fused = packWith(size :: number, 2, writeCFrame)
 	end
 	return {
 		bits = 2,
+		size = size,
+		write = write,
 		pack = fused
 			or function(scope: PackScope, value: any): string?
 				if typeof(value) ~= "CFrame" then
@@ -779,12 +826,19 @@ local function structNode(fields: { [string]: Node }): Node
 	end
 	table.sort(keys)
 	local nodes: { Node } = {}
+	local size: number? = 0
 	for i, key in keys do
 		nodes[i] = fields[key]
+		local fieldSize = nodes[i].size
+		size = if size and fieldSize then size + fieldSize else nil
 	end
 	local count = #keys
 	return {
 		bits = bits,
+		size = size,
+		fields = fields,
+		keys = keys,
+		nodes = nodes,
 		pack = function(scope, value)
 			if type(value) ~= "table" then
 				return INVALID
@@ -812,14 +866,112 @@ local function structNode(fields: { [string]: Node }): Node
 	}
 end
 
---- reusing the scope is safe because a schema can't nest a node inside itself
+type FlatLevel = {
+	fields: { [string]: Node },
+	keys: { string },
+	count: number,
+	offsets: { number },
+	scales: { number },
+	writes: { FixedWrite | false },
+	inner: { FlatLevel | false },
+}
+
+--- lays a fixed-size struct out at absolute byte and bit positions, in the order the struct node packs it
+local function flatten(node: Node, offset: number, bit: number): (FlatLevel, number, number)
+	local keys, nodes = node.keys :: { string }, node.nodes :: { Node }
+	local level: FlatLevel = {
+		fields = node.fields :: { [string]: Node },
+		keys = keys,
+		count = #keys,
+		offsets = {},
+		scales = {},
+		writes = {},
+		inner = {},
+	}
+	for i, field in nodes do
+		level.offsets[i] = offset
+		if field.write then
+			level.writes[i] = field.write
+			level.inner[i] = false
+			level.scales[i] = 2 ^ bit
+			offset += field.size :: number
+			bit += field.bits
+		else
+			level.writes[i] = false
+			level.inner[i], offset, bit = flatten(field, offset, bit)
+			level.scales[i] = 1
+		end
+	end
+	return level, offset, bit
+end
+
+--- same checks in the same order as the struct node, so the first bad field gives the same error
+local function packLevel(level: FlatLevel, value: any, b: buffer, base: number): (string?, number)
+	if type(value) ~= "table" then
+		return INVALID, 0
+	end
+	local fields = level.fields
+	for key in value do
+		if fields[key] == nil then
+			return INVALID, 0
+		end
+	end
+	local keys, offsets, scales, writes = level.keys, level.offsets, level.scales, level.writes
+	local flags = 0
+	for i = 1, level.count do
+		local write = writes[i]
+		local err, bits
+		if write then
+			err, bits = (write :: FixedWrite)(b, base + offsets[i], value[keys[i]])
+		else
+			err, bits = packLevel(level.inner[i] :: FlatLevel, value[keys[i]], b, base)
+		end
+		if err then
+			return err, 0
+		end
+		flags += bits * scales[i]
+	end
+	return nil, flags
+end
+
+local function writeFlags(b: buffer, at: number, flags: number, flagBytes: number)
+	if flagBytes == 1 then
+		buffer.writeu8(b, at, flags)
+	elseif flagBytes == 2 then
+		buffer.writeu16(b, at, flags)
+	elseif flagBytes == 3 then
+		writeu24(b, at, flags)
+	elseif flagBytes == 4 then
+		buffer.writeu32(b, at, flags)
+	end
+end
+
+--- reusing the scope is safe because a schema can't nest a node inside itself; a fixed-size struct packs in one
+--- pass and writes its flag bytes once
 local function scoped(node: Node): Node
 	local flagBytes = math.ceil(node.bits / 8)
+	local flatPack: ((scope: PackScope, value: any) -> string?)? = nil
+	if node.nodes and node.size and node.bits <= 32 then
+		local level = flatten(node, flagBytes, 0)
+		local total = flagBytes + (node.size :: number)
+		flatPack = function(scope: PackScope, value: any): string?
+			local w = scope.w
+			ensure(w, total)
+			local b, at = w.buf, w.len
+			local err, flags = packLevel(level, value, b, at)
+			if err then
+				return err
+			end
+			writeFlags(b, at, flags, flagBytes)
+			w.len = at + total
+			return nil
+		end
+	end
 	local packScope: PackScope = { w = nil :: any, flagAt = 0, bit = 0 }
 	local unpackScope: UnpackScope = { r = nil :: any, flagAt = 0, bit = 0 }
 	return {
 		bits = 0,
-		pack = function(scope, value)
+		pack = flatPack or function(scope, value)
 			packScope.w = scope.w
 			packScope.flagAt = Writer.reserve(scope.w, flagBytes)
 			packScope.bit = 0
