@@ -6,8 +6,6 @@
 
 local validate = require("./validate")
 
-local codec = {}
-
 const MALFORMED = "malformed"
 const MISSING_INSTANCE = "missing_instance"
 const OUT_OF_RANGE = "out_of_range"
@@ -30,9 +28,6 @@ const STEP_CHOICE = 4
 const STEP_STRUCT = 5
 const STEP_CFRAME = 6
 const STEP_SIZE = 7
-
-codec.MALFORMED = MALFORMED
-codec.MISSING_INSTANCE = MISSING_INSTANCE
 
 type WriterFields = { buf: buffer, len: number, values: { any }, instances: { any } }
 type ReaderFields = {
@@ -173,7 +168,7 @@ function Writer.rewind(w: Writer, len: number, valueCount: number, instanceCount
 	end
 end
 
-function codec.writer(): Writer
+local function writer(): Writer
 	return setmetatable({ buf = buffer.create(64), len = 0, values = {}, instances = {} } :: WriterFields, Writer)
 end
 
@@ -301,7 +296,7 @@ function Reader.done(r: Reader): boolean
 	return r.at >= r.limit
 end
 
-function codec.reader(buf: buffer, values: { any }?, instances: { any }?, at: number?, limit: number?): Reader
+local function reader(buf: buffer, values: { any }?, instances: { any }?, at: number?, limit: number?): Reader
 	return setmetatable(
 		{
 			buf = buf,
@@ -1175,7 +1170,7 @@ end
 --- off only in tests that check the flat packer against the node path
 local flatEnabled = true
 
-function codec._flatForTest(on: boolean)
+local function _flatForTest(on: boolean)
 	flatEnabled = on
 end
 
@@ -1405,7 +1400,7 @@ end
 
 --- FNV-1a over a canonical form of the spec, which hashes the same on both sides
 --- (https://en.wikipedia.org/wiki/Fowler%E2%80%93Noll%E2%80%93Vo_hash_function)
-function codec.hash(spec: any): number
+local function hash(spec: any): number
 	-- 2166136261 is the 32-bit FNV offset basis
 	local h = 2166136261
 	local text = canonical(spec)
@@ -1427,13 +1422,13 @@ export type Codec = {
 	unpack: (r: Reader) -> any,
 }
 
-function codec.compile(spec: any): Codec
+local function compile(spec: any): Codec
 	local root = scoped(compileNode(spec))
 	local packScope: PackScope = { w = nil :: any, flagAt = 0, bit = 0 }
 	local unpackScope: UnpackScope = { r = nil :: any, flagAt = 0, bit = 0 }
 	local size, write = root.size, root.write
 	return {
-		hash = codec.hash(spec),
+		hash = hash(spec),
 		size = size,
 		write = write,
 		check = validate.compile(spec),
@@ -1486,7 +1481,7 @@ end
 
 --- the byte length and side-array counts let a reader without the schema skip the payload; the payload
 --- is packed in place behind a two-byte header and only moved when the header needs more room
-function codec.packFramed(w: Writer, c: Codec, value: any): string?
+local function packFramed(w: Writer, c: Codec, value: any): string?
 	local start = w.len
 	local valueCount, instanceCount = #w.values, #w.instances
 	ensure(w, 2)
@@ -1514,7 +1509,7 @@ function codec.packFramed(w: Writer, c: Codec, value: any): string?
 end
 
 --- a kind byte and an id in front of a framed payload; nothing is left behind when the payload is refused
-function codec.packEvent(w: Writer, kind: number, id: number, c: Codec, value: any): string?
+local function packEvent(w: Writer, kind: number, id: number, c: Codec, value: any): string?
 	local start = w.len
 	local size, write = c.size, c.write
 	if size and write then
@@ -1532,14 +1527,14 @@ function codec.packEvent(w: Writer, kind: number, id: number, c: Codec, value: a
 	ensure(w, 1 + varintSize(id))
 	buffer.writeu8(w.buf, start, kind)
 	w.len = writeVarintAt(w.buf, start + 1, id)
-	local err = codec.packFramed(w, c, value)
+	local err = packFramed(w, c, value)
 	if err then
 		w.len = start
 	end
 	return err
 end
 
-function codec.unpackFramed(r: Reader, c: Codec?): (any, string?)
+local function unpackFramed(r: Reader, c: Codec?): (any, string?)
 	local length = Reader.varint(r)
 	local sides = Reader.varint(r)
 	local valueCount, instanceCount = sides // 128, sides % 128
@@ -1571,4 +1566,15 @@ function codec.unpackFramed(r: Reader, c: Codec?): (any, string?)
 	return value, nil
 end
 
-return codec
+return {
+	MALFORMED = MALFORMED,
+	MISSING_INSTANCE = MISSING_INSTANCE,
+	writer = writer,
+	reader = reader,
+	_flatForTest = _flatForTest,
+	hash = hash,
+	compile = compile,
+	packFramed = packFramed,
+	packEvent = packEvent,
+	unpackFramed = unpackFramed,
+}

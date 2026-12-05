@@ -27,8 +27,6 @@ type Connection = wire.Connection
 
 const RESYNC_RETRY = 1
 
-local state = {}
-
 export type StateOptions = {
 	private: { string }?,
 }
@@ -341,7 +339,7 @@ local function registerSync()
 	end)
 end
 
-function state.create<T>(name: string, initial: T, options: StateOptions?): State<T>
+local function create<T>(name: string, initial: T, options: StateOptions?): State<T>
 	assert(RunService:IsServer(), "[RivueRemote] Remote.state() runs on the server")
 	assert(serverStates[name] == nil, `[RivueRemote] There's already a state named '{name}'`)
 	local valid, validErr = validatePayload(initial)
@@ -625,19 +623,19 @@ local function syncStates()
 	end
 end
 
-function state.getState(name: string): any
+local function getState(name: string): any
 	syncStates()
 	local entry = cells[name]
 	return if entry then entry.value else nil
 end
 
-function state.onState(name: string, fn: (value: any) -> ()): Connection
+local function onState(name: string, fn: (value: any) -> ()): Connection
 	local connection = subscribe(stateListeners, name, fn)
 	task.spawn(syncStates)
 	return connection
 end
 
-function state.useState<T>(name: string, default: T?): { value: T }
+local function useState<T>(name: string, default: T?): { value: T }
 	local Rivue = requireRivue("useState")
 	task.spawn(syncStates)
 	local ref = refs[name]
@@ -663,4 +661,9 @@ function state.useState<T>(name: string, default: T?): { value: T }
 	end)
 end
 
-return state
+return {
+	create = create,
+	getState = getState,
+	onState = onState,
+	useState = useState,
+}

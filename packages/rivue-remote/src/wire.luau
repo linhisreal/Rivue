@@ -36,8 +36,6 @@ export type RemoteResponse = {
 	error: string?,
 }
 
-local wire = {}
-
 -- # wire format
 --
 -- a batch is fired as (buf, values, instances): a buffer, plus side arrays for what a buffer can't
@@ -83,10 +81,6 @@ const KIND_MARKER = 8
 const KIND_NAMED_EVENT = 9
 const FLAG_BROADCAST = 1
 const HOLD_TIMEOUT = 5
-
-wire.KIND_STATE_FULL = KIND_STATE_FULL
-wire.KIND_STATE_DELTA = KIND_STATE_DELTA
-wire.KIND_STATE_REMOVED = KIND_STATE_REMOVED
 
 local function findOrCreate(parent: Instance, className: string, name: string): Instance
 	local existing = parent:FindFirstChild(name)
@@ -184,14 +178,14 @@ local function removeFrom<T>(list: { T }, item: T)
 	end
 end
 
-function wire.addWithRemover<T>(list: { T }, item: T): () -> ()
+local function addWithRemover<T>(list: { T }, item: T): () -> ()
 	table.insert(list, item)
 	return function()
 		removeFrom(list, item)
 	end
 end
 
-function wire.subscribe<T>(registry: { [string]: { T } }, name: string, fn: T): Connection
+local function subscribe<T>(registry: { [string]: { T } }, name: string, fn: T): Connection
 	local list = registry[name]
 	if not list then
 		list = {}
@@ -354,15 +348,15 @@ local function declare(codecs: { [string]: Codec }, hashes: { [string]: number }
 end
 
 --- declare it from shared code; the client and the server then pack and read it with the same schema
-function wire.declareEvent(name: string, schema: any?): Codec?
+local function declareEvent(name: string, schema: any?): Codec?
 	return declare(eventCodecs, eventHashes, name, schema)
 end
 
-function wire.declareAction(name: string, schema: any?): Codec?
+local function declareAction(name: string, schema: any?): Codec?
 	return declare(actionCodecs, actionHashes, name, schema)
 end
 
-function wire.actionCodec(name: string): Codec?
+local function actionCodec(name: string): Codec?
 	return actionCodecs[name]
 end
 
@@ -634,7 +628,7 @@ local function connectEvents()
 	getUnreliableEvent().OnClientEvent:Connect(dispatch)
 end
 
-function wire.request(actionName: string, payload: unknown, timeout: number?): (unknown?, string?)
+local function request(actionName: string, payload: unknown, timeout: number?): (unknown?, string?)
 	local outgoingErr = checkRequest(actionName, payload)
 	if outgoingErr then
 		return nil, outgoingErr
@@ -698,7 +692,7 @@ function wire.request(actionName: string, payload: unknown, timeout: number?): (
 	return nil, if type(resultValue) == "string" then resultValue else "unknown error"
 end
 
-function wire.fire(actionName: string, payload: unknown): string?
+local function fire(actionName: string, payload: unknown): string?
 	local outgoingErr = checkRequest(actionName, payload) or writeRequest(actionName, 0, payload)
 	if outgoingErr then
 		warn(`[RivueRemote] fire("{actionName}") wasn't sent: {outgoingErr}`)
@@ -711,14 +705,14 @@ function wire.fire(actionName: string, payload: unknown): string?
 	return nil
 end
 
-function wire.onStateEntry(handler: (kind: number, name: string, version: number, base: number, value: unknown) -> ())
+local function onStateEntry(handler: (kind: number, name: string, version: number, base: number, value: unknown) -> ())
 	stateHandler = handler
 	connectEvents()
 end
 
-function wire.on(name: string, fn: (payload: any) -> ()): Connection
+local function on(name: string, fn: (payload: any) -> ()): Connection
 	connectEvents()
-	return wire.subscribe(listeners, name, fn)
+	return subscribe(listeners, name, fn)
 end
 
 export type SendOptions = {
@@ -738,7 +732,7 @@ local nextActionId = 0
 local nextNameId = 0
 
 --- the id is published before any fire that uses it, so clients can always resolve it
-function wire.actionId(name: string, hash: number): number
+local function actionId(name: string, hash: number): number
 	local id = actionIds[name]
 	if id and actionsById[id].hash == hash then
 		return id
@@ -755,7 +749,7 @@ function wire.actionId(name: string, hash: number): number
 end
 
 --- a schema declared after the name was first used still wins, since untyped and state entries ignore the hash
-function wire.nameId(name: string, hash: number): number
+local function nameId(name: string, hash: number): number
 	local id = nameIds[name]
 	if id then
 		if hash ~= 0 and nameHashes[id] ~= hash then
@@ -807,7 +801,7 @@ flushServer = function()
 	end
 end
 
-function wire.flush()
+local function flush()
 	flushClient()
 	flushServer()
 end
@@ -852,13 +846,13 @@ end
 --- id, when given, is the typed event's id already looked up
 local function writeEvent(w: Writer, name: string, payload: unknown, typed: Codec?, id: number?): string?
 	if not typed then
-		local untypedId = wire.nameId(name, 0)
+		local untypedId = nameId(name, 0)
 		w:u8(KIND_EVENT)
 		w:varint(untypedId)
 		w:valueSlot(payload)
 		return nil
 	end
-	return codec.packEvent(w, KIND_TYPED_EVENT, id or wire.nameId(name, typed.hash), typed, payload)
+	return codec.packEvent(w, KIND_TYPED_EVENT, id or nameId(name, typed.hash), typed, payload)
 end
 
 local function enqueue(player: Player, name: string, payload: unknown, typed: Codec?, id: number?): string?
@@ -878,8 +872,8 @@ local function enqueue(player: Player, name: string, payload: unknown, typed: Co
 	return err
 end
 
-function wire.queueState(player: Player?, kind: number, name: string, version: number, base: number, value: unknown)
-	local id = wire.nameId(name, 0)
+local function queueState(player: Player?, kind: number, name: string, version: number, base: number, value: unknown)
+	local id = nameId(name, 0)
 	local w = if player then outboxFor(player) else broadcastEntry()
 	w:u8(kind)
 	w:varint(id)
@@ -893,7 +887,7 @@ function wire.queueState(player: Player?, kind: number, name: string, version: n
 	end
 end
 
-function wire.queueResponse(player: Player, reqId: number, ok: boolean, value: unknown)
+local function queueResponse(player: Player, reqId: number, ok: boolean, value: unknown)
 	local w = outboxFor(player)
 	w:u8(KIND_RESPONSE)
 	w:varint(reqId)
@@ -920,7 +914,7 @@ local function checkSend(fnName: string, name: unknown, payload: unknown): (stri
 	return nil, nil
 end
 
-function wire.send(player: Player, name: string, payload: unknown, options: SendOptions?): string?
+local function send(player: Player, name: string, payload: unknown, options: SendOptions?): string?
 	local err, typed = checkSend("send", name, payload)
 	if err then
 		return err
@@ -947,7 +941,7 @@ local function refuseBroadcast(name: string, err: string)
 	warn(`[RivueRemote] sendAll("{name}") wasn't sent: {err}`)
 end
 
-function wire.sendAll(name: string, payload: unknown, options: SendOptions?): string?
+local function sendAll(name: string, payload: unknown, options: SendOptions?): string?
 	local err, typed = checkSend("sendAll", name, payload)
 	if err then
 		return err
@@ -966,7 +960,7 @@ end
 --- send and sendAll for one typed event: the same checks, errors and rollback as wire.send and wire.sendAll,
 --- minus the lookups a cold first send per frame pays for
 --- the id is looked up once and again only if the event's codec is swapped, which only a test hook does
-function wire.typedSender(name: string): ((player: Player, value: any) -> string?, (value: any) -> string?)
+local function typedSender(name: string): ((player: Player, value: any) -> string?, (value: any) -> string?)
 	local id, idCodec = 0, nil :: Codec?
 	local function send(player: Player, value: any): string?
 		if not RunService:IsServer() then
@@ -976,7 +970,7 @@ function wire.typedSender(name: string): ((player: Player, value: any) -> string
 		end
 		local typed = eventCodecs[name]
 		if typed ~= idCodec then
-			id, idCodec = wire.nameId(name, typed.hash), typed
+			id, idCodec = nameId(name, typed.hash), typed
 		end
 		local err = enqueue(player, name, value, typed, id)
 		if err then
@@ -992,7 +986,7 @@ function wire.typedSender(name: string): ((player: Player, value: any) -> string
 		end
 		local typed = eventCodecs[name]
 		if typed ~= idCodec then
-			id, idCodec = wire.nameId(name, typed.hash), typed
+			id, idCodec = nameId(name, typed.hash), typed
 		end
 		local err = codec.packEvent(broadcastEntry(), KIND_TYPED_EVENT, id, typed, value)
 		if err then
@@ -1006,7 +1000,7 @@ end
 local function ignore() end
 local listening = false
 
-function wire.setupServer(): ()
+local function setupServer(): ()
 	assert(RunService:IsServer(), "[RivueRemote] Remote.setupServer() runs on the server")
 	getRequestEvent()
 	if listening then
@@ -1084,7 +1078,7 @@ end
 local requestConn: RBXScriptConnection? = nil
 
 --- every entry runs on its own thread, so a handler that yields doesn't hold up the rest of its batch
-function wire.listenRequests(
+local function listenRequests(
 	handle: (
 		player: Player,
 		action: unknown,
@@ -1111,11 +1105,11 @@ function wire.listenRequests(
 	return connection
 end
 
-function wire._clientTickForTest(dt: number)
+local function _clientTickForTest(dt: number)
 	clientTick(dt)
 end
 
-function wire._setClientHashForTest(name: string, hash: number)
+local function _setClientHashForTest(name: string, hash: number)
 	for _, codecs in { eventCodecs, actionCodecs } do
 		local found = codecs[name]
 		if found then
@@ -1126,24 +1120,24 @@ function wire._setClientHashForTest(name: string, hash: number)
 	end
 end
 
-function wire._dropNextForTest(stateName: string)
+local function _dropNextForTest(stateName: string)
 	dropNextState[stateName] = true
 end
 
-function wire._poolForTest(): { Writer }
+local function _poolForTest(): { Writer }
 	return pool
 end
 
-function wire._forgetIdsForTest()
+local function _forgetIdsForTest()
 	table.clear(knownActions)
 	table.clear(knownNames)
 end
 
-function wire._heldCountForTest(): number
+local function _heldCountForTest(): number
 	return #inbound
 end
 
-function wire._resetForTest()
+local function _resetForTest()
 	table.clear(inbound)
 	local timer = holdTimer
 	if timer then
@@ -1152,4 +1146,34 @@ function wire._resetForTest()
 	end
 end
 
-return wire
+return {
+	KIND_STATE_FULL = KIND_STATE_FULL,
+	KIND_STATE_DELTA = KIND_STATE_DELTA,
+	KIND_STATE_REMOVED = KIND_STATE_REMOVED,
+	addWithRemover = addWithRemover,
+	subscribe = subscribe,
+	declareEvent = declareEvent,
+	declareAction = declareAction,
+	actionCodec = actionCodec,
+	request = request,
+	fire = fire,
+	onStateEntry = onStateEntry,
+	on = on,
+	actionId = actionId,
+	nameId = nameId,
+	flush = flush,
+	queueState = queueState,
+	queueResponse = queueResponse,
+	send = send,
+	sendAll = sendAll,
+	typedSender = typedSender,
+	setupServer = setupServer,
+	listenRequests = listenRequests,
+	_clientTickForTest = _clientTickForTest,
+	_setClientHashForTest = _setClientHashForTest,
+	_dropNextForTest = _dropNextForTest,
+	_poolForTest = _poolForTest,
+	_forgetIdsForTest = _forgetIdsForTest,
+	_heldCountForTest = _heldCountForTest,
+	_resetForTest = _resetForTest,
+}

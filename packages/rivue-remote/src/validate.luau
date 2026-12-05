@@ -8,8 +8,6 @@ local context = require("./context")
 local settings = context.settings
 local MAX_ACTION_LENGTH = context.MAX_ACTION_LENGTH
 
-local validate = {}
-
 const SAFE_DATATYPES: { [string]: boolean } = table.freeze({
 	Vector2 = true,
 	Vector3 = true,
@@ -24,8 +22,6 @@ const SAFE_DATATYPES: { [string]: boolean } = table.freeze({
 	Rect = true,
 	DateTime = true,
 }) :: any
-
-validate.SAFE_DATATYPES = SAFE_DATATYPES
 
 local function isFinite(n: number): boolean
 	return n == n and n ~= math.huge and n ~= -math.huge
@@ -61,7 +57,7 @@ local function finiteComponents(value: any, kind: string): boolean
 	return true
 end
 
-function validate.validatePayload(payload: unknown, startDepth: number?): (boolean, string?, number)
+local function validatePayload(payload: unknown, startDepth: number?): (boolean, string?, number)
 	local size = 0
 	local reason: string? = nil
 	local maxSize = settings.maxPayloadSize
@@ -115,16 +111,16 @@ function validate.validatePayload(payload: unknown, startDepth: number?): (boole
 	return true, nil, size
 end
 
-function validate.sizeOf(payload: unknown): number
-	local _, _, size = validate.validatePayload(payload)
+local function sizeOf(payload: unknown): number
+	local _, _, size = validatePayload(payload)
 	return size
 end
 
-function validate.checkOutgoing(actionName: unknown, payload: unknown): string?
+local function checkOutgoing(actionName: unknown, payload: unknown): string?
 	if type(actionName) ~= "string" or #actionName == 0 or #actionName > MAX_ACTION_LENGTH then
 		return "invalid_action_name"
 	end
-	local valid, validErr = validate.validatePayload(payload)
+	local valid, validErr = validatePayload(payload)
 	return if valid then nil else validErr
 end
 
@@ -146,7 +142,7 @@ export type ParsedSpec = { name: string, optional: boolean, min: number, max: nu
 --- range ::= [min] ".." [max]
 --- e.g. "integer 1..100", "string ..32", "Vector3? -500..500", "number -10..10 step 0.5"
 --- a missing end of the range means -inf or +inf; a step needs both ends
-function validate.parseSpec(spec: string): ParsedSpec
+local function parseSpec(spec: string): ParsedSpec
 	local name, rest = string.match(spec, "^(%S+)%s*(.*)$")
 	assert(name, "[RivueRemote] Empty schema type")
 	local optional = string.sub(name, -1) == "?"
@@ -166,7 +162,7 @@ local function inRange(n: number, min: number, max: number): boolean
 end
 
 --- "Part in Workspace.Map" -> "Part", { "Workspace", "Map" }; the first segment is a service name
-function validate.parseLocation(spec: string): (string, { string }?)
+local function parseLocation(spec: string): (string, { string }?)
 	local typePart, path = string.match(spec, "^(.-)%s+in%s+(%S+)$")
 	if not typePart then
 		return spec, nil
@@ -192,8 +188,6 @@ local insideSpecs: { [Validator]: { ancestor: Instance?, path: { string }?, clas
 	{ __mode = "k" }
 ) :: any
 
-validate.insideSpecs = insideSpecs
-
 --- places created after the schema still match, because the ancestor is looked up on every check
 local function instanceTest(className: string?, ancestor: Instance?, path: { string }?): Validator
 	return function(value)
@@ -209,14 +203,14 @@ local function instanceTest(className: string?, ancestor: Instance?, path: { str
 	end
 end
 
-function validate.inside(ancestor: Instance, className: string?): Validator
+local function inside(ancestor: Instance, className: string?): Validator
 	local test = instanceTest(className, ancestor, nil)
 	insideSpecs[test] = { ancestor = ancestor, className = className }
 	return test
 end
 
 local function compileString(spec: string): Validator
-	local typePart, path = validate.parseLocation(spec)
+	local typePart, path = parseLocation(spec)
 	if path then
 		local className = string.gsub(typePart, "%?$", "")
 		local test = instanceTest(className, nil, path)
@@ -229,7 +223,7 @@ local function compileString(spec: string): Validator
 		return test
 	end
 	-- step only changes how the codec packs the number; the check here is the range alone
-	local parsed = validate.parseSpec(spec)
+	local parsed = parseSpec(spec)
 	local name, optional, min, max = parsed.name, parsed.optional, parsed.min, parsed.max
 	local test: Validator
 	if string.find(name, "|", 1, true) then
@@ -294,7 +288,7 @@ local function compileString(spec: string): Validator
 	return test
 end
 
-function validate.isListSpec(spec: { [any]: any }): boolean
+local function isListSpec(spec: { [any]: any }): boolean
 	if spec[1] == nil then
 		return false
 	end
@@ -306,9 +300,11 @@ function validate.isListSpec(spec: { [any]: any }): boolean
 	return true
 end
 
+local compile: (spec: any) -> Validator
+
 local function compileTable(spec: { [any]: any }): Validator
-	if validate.isListSpec(spec) then
-		local item = validate.compile(spec[1])
+	if isListSpec(spec) then
+		local item = compile(spec[1])
 		local maxLength = spec.max or math.huge
 		return function(value)
 			if type(value) ~= "table" then
@@ -333,7 +329,7 @@ local function compileTable(spec: { [any]: any }): Validator
 	local fields: { [string]: Validator } = {}
 	for key, fieldSpec in spec do
 		assert(type(key) == "string", "[RivueRemote] Schema tables are either { spec } or string keys")
-		fields[key] = validate.compile(fieldSpec)
+		fields[key] = compile(fieldSpec)
 	end
 	return function(value)
 		if type(value) ~= "table" then
@@ -354,7 +350,7 @@ local function compileTable(spec: { [any]: any }): Validator
 	end
 end
 
-function validate.compile(spec: any): Validator
+function compile(spec: any): Validator
 	local kind = type(spec)
 	if kind == "string" then
 		return compileString(spec)
@@ -366,4 +362,15 @@ function validate.compile(spec: any): Validator
 	error(`[RivueRemote] Schemas are made of strings, tables and functions, got {kind}`, 0)
 end
 
-return validate
+return {
+	SAFE_DATATYPES = SAFE_DATATYPES,
+	validatePayload = validatePayload,
+	sizeOf = sizeOf,
+	checkOutgoing = checkOutgoing,
+	parseSpec = parseSpec,
+	parseLocation = parseLocation,
+	insideSpecs = insideSpecs,
+	inside = inside,
+	isListSpec = isListSpec,
+	compile = compile,
+}

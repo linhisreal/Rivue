@@ -15,11 +15,7 @@ export type Config = {
 const MAX_ACTION_LENGTH = 100
 const STATE_SYNC = "__rivueStateSync"
 
-local context = {}
-
-context.MAX_ACTION_LENGTH = MAX_ACTION_LENGTH
-context.STATE_SYNC = STATE_SYNC
-context.settings = {
+local settings = {
 	maxPayloadSize = 20000,
 	maxPayloadDepth = 10,
 	maxRequestsPerSecond = 60,
@@ -31,7 +27,7 @@ context.settings = {
 local rivue: any = nil
 local rivueSearched = false
 
-function context.findRivue(): any
+local function findRivue(): any
 	if rivueSearched then
 		return rivue
 	end
@@ -56,12 +52,12 @@ function context.findRivue(): any
 	return nil
 end
 
-function context.requireRivue(fnName: string): any
-	return context.findRivue() or error(`[RivueRemote] {fnName}() needs RivueUI: install it next to RivueRemote`, 0)
+local function requireRivue(fnName: string): any
+	return findRivue() or error(`[RivueRemote] {fnName}() needs RivueUI: install it next to RivueRemote`, 0)
 end
 
-function context.stopWithScope(connection: { Disconnect: (any) -> () })
-	local found = context.findRivue()
+local function stopWithScope(connection: { Disconnect: (any) -> () })
+	local found = findRivue()
 	if found and found.getCurrentScope() then
 		found.onScopeDispose(function()
 			connection:Disconnect()
@@ -69,8 +65,8 @@ function context.stopWithScope(connection: { Disconnect: (any) -> () })
 	end
 end
 
-function context.configure(config: Config)
-	local known = context.settings :: { [string]: number }
+local function configure(config: Config)
+	local known = settings :: { [string]: number }
 	for key, value in config :: any do
 		assert(known[key] ~= nil, `[RivueRemote] Unknown setting '{key}'`)
 		assert(type(value) == "number" and value >= 0, `[RivueRemote] {key} must be a number of 0 or more`)
@@ -78,8 +74,8 @@ function context.configure(config: Config)
 	end
 end
 
-function context.devtools(): any
-	local found = context.findRivue()
+local function devtools(): any
+	local found = findRivue()
 	local tools = if found then found._devtools else nil
 	if tools and (tools.enabled == nil or tools.enabled()) then
 		return tools
@@ -87,7 +83,7 @@ function context.devtools(): any
 	return nil
 end
 
-function context.describe(value: unknown): string
+local function describe(value: unknown): string
 	local t = typeof(value)
 	if t == "string" then
 		local text = value :: string
@@ -102,9 +98,20 @@ function context.describe(value: unknown): string
 	return tostring(value)
 end
 
-function context._setRivueForTest(value: any)
+local function _setRivueForTest(value: any)
 	rivue = value
 	rivueSearched = true
 end
 
-return context
+return {
+	MAX_ACTION_LENGTH = MAX_ACTION_LENGTH,
+	STATE_SYNC = STATE_SYNC,
+	settings = settings,
+	findRivue = findRivue,
+	requireRivue = requireRivue,
+	stopWithScope = stopWithScope,
+	configure = configure,
+	devtools = devtools,
+	describe = describe,
+	_setRivueForTest = _setRivueForTest,
+}

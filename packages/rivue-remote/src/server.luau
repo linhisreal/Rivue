@@ -45,8 +45,6 @@ const REFUSALS = newproxy(false)
 const ALL_REQUESTS = newproxy(false)
 const ALL_BYTES = newproxy(false)
 
-local server = {}
-
 local handlers: { [string]: RequestHandler } = {}
 local limits: { [string]: number } = {}
 local checks: { [string]: ((payload: unknown) -> boolean)? } = {}
@@ -59,10 +57,8 @@ local suspicionListeners: { (player: Player, reason: string, count: number) -> (
 local suspicions: { [Player]: { [string]: { count: number, last: number } } } = {}
 local lastWarned: { [string]: number } = {}
 local buckets: { [Player]: { [unknown]: Bucket } } = {}
-local stats: { [string]: ActionStats } = {}
+local actionStats: { [string]: ActionStats } = {}
 local serverConn: RBXScriptConnection? = nil
-
-server.handlers = handlers
 
 --- at most one call per player and reason each second, so spam can't swamp the listeners
 local function suspect(player: Player, reason: string)
@@ -129,10 +125,10 @@ local function take(player: Player, key: unknown, rate: number, amount: number):
 end
 
 local function statsFor(action: string): ActionStats
-	local entry = stats[action]
+	local entry = actionStats[action]
 	if not entry then
 		entry = { calls = 0, failed = 0, rejected = 0, totalTime = 0, maxTime = 0 }
-		stats[action] = entry
+		actionStats[action] = entry
 	end
 	return entry
 end
@@ -293,7 +289,7 @@ local function assertNotReserved(actionName: string)
 	assert(string.sub(actionName, 1, 7) ~= "__rivue", `[RivueRemote] '{actionName}' is reserved for RivueRemote`)
 end
 
-function server.processRequest(player: Player, req: unknown): RemoteResponse?
+local function processRequest(player: Player, req: unknown): RemoteResponse?
 	if type(req) ~= "table" then
 		suspect(player, "malformed")
 		return nil
@@ -311,7 +307,7 @@ function server.processRequest(player: Player, req: unknown): RemoteResponse?
 	}
 end
 
-function server.register(actionName: string, handler: RequestHandler, opts: HandleOptions?)
+local function register(actionName: string, handler: RequestHandler, opts: HandleOptions?)
 	assert(RunService:IsServer(), "[RivueRemote] Remote.handle() runs on the server")
 	assert(#actionName <= MAX_ACTION_LENGTH, `[RivueRemote] Action names are limited to {MAX_ACTION_LENGTH} characters`)
 	handlers[actionName] = handler
@@ -336,12 +332,12 @@ function server.register(actionName: string, handler: RequestHandler, opts: Hand
 	listen()
 end
 
-function server.handle(actionName: string, handler: RequestHandler, opts: HandleOptions?): ()
+local function handle(actionName: string, handler: RequestHandler, opts: HandleOptions?): ()
 	assertNotReserved(actionName)
-	server.register(actionName, handler, opts)
+	register(actionName, handler, opts)
 end
 
-function server.trap(actionName: string)
+local function trap(actionName: string)
 	assert(RunService:IsServer(), "[RivueRemote] Remote.trap() runs on the server")
 	assertNotReserved(actionName)
 	assert(handlers[actionName] == nil, `[RivueRemote] '{actionName}' already has a handler`)
@@ -349,26 +345,36 @@ function server.trap(actionName: string)
 	listen()
 end
 
-function server.onSuspicious(listener: (player: Player, reason: string, count: number) -> ()): () -> ()
+local function onSuspicious(listener: (player: Player, reason: string, count: number) -> ()): () -> ()
 	assert(RunService:IsServer(), "[RivueRemote] Remote.onSuspicious() runs on the server")
 	return addWithRemover(suspicionListeners, listener)
 end
 
-function server.use(middleware: Middleware): () -> ()
+local function use(middleware: Middleware): () -> ()
 	assert(RunService:IsServer(), "[RivueRemote] Remote.use() runs on the server")
 	return addWithRemover(middlewares, middleware)
 end
 
-function server.stats(): { [string]: ActionStats }
+local function stats(): { [string]: ActionStats }
 	local copy = {}
-	for action, entry in stats do
+	for action, entry in actionStats do
 		copy[action] = table.clone(entry)
 	end
 	return copy
 end
 
-function server.resetStats()
-	table.clear(stats)
+local function resetStats()
+	table.clear(actionStats)
 end
 
-return server
+return {
+	handlers = handlers,
+	processRequest = processRequest,
+	register = register,
+	handle = handle,
+	trap = trap,
+	onSuspicious = onSuspicious,
+	use = use,
+	stats = stats,
+	resetStats = resetStats,
+}
