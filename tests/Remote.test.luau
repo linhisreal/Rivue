@@ -26,7 +26,7 @@ local function runServerTests()
 			print("  skipped: needs a server")
 		else
 			local player = Instance.new("Folder") :: any
-			local process = Remote._processRequest
+			local process = Remote._processRequestForTest
 			local seen: unknown = nil
 			Remote.handle("test:echo", function(from, payload)
 				seen = from

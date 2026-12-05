@@ -698,7 +698,7 @@ local function runTests()
 			Color3.new(0 / 0, 0, 0),
 		}
 		for _, value in smuggled do
-			local response = Remote._processRequest(
+			local response = Remote._processRequestForTest(
 				game:GetService("Players").LocalPlayer,
 				{ action = "double", id = 1, payload = { at = value } }
 			)
@@ -708,7 +708,7 @@ local function runTests()
 				`a {typeof(value)} holding NaN or infinity is refused`
 			)
 		end
-		local plain = Remote._processRequest(
+		local plain = Remote._processRequestForTest(
 			game:GetService("Players").LocalPlayer,
 			{ action = "double", id = 2, payload = { n = 2, at = Vector3.new(1, 2, 3) } }
 		)
@@ -736,7 +736,7 @@ local function runTests()
 	do
 		local player = game:GetService("Players").LocalPlayer
 		local function call(action: string, payload: any): any
-			return Remote._processRequest(player, { action = action, id = 1, payload = payload })
+			return Remote._processRequestForTest(player, { action = action, id = 1, payload = payload })
 		end
 		task.wait(1.1)
 
