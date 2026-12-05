@@ -107,8 +107,8 @@ function Writer.f64(w: Writer, n: number)
 	w.len += 8
 end
 
--- LEB128-style varint (https://en.wikipedia.org/wiki/Variable-length_quantity), 7 bits a byte:
---   127 -> 7F    128 -> 80 01    300 -> AC 02
+--- LEB128-style varint (https://en.wikipedia.org/wiki/Variable-length_quantity), 7 bits a byte:
+---   127 -> 7F    128 -> 80 01    300 -> AC 02
 function Writer.varint(w: Writer, n: number)
 	while n >= 128 do
 		Writer.u8(w, n % 128 + 128)
@@ -472,8 +472,8 @@ local function axisPutter(min: number, max: number, step: number?): (number?, Ax
 		{ min, max, step, steps, put, width } :: { any }
 end
 
--- packs value - min in the fewest bytes that hold max - min: "integer 0..255" is one u8,
--- "integer 1..999" a u16; a range open on either side is a full f64
+--- packs value - min in the fewest bytes that hold max - min: "integer 0..255" is one u8,
+--- "integer 1..999" a u16; a range open on either side is a full f64
 local function integerNode(min: number, max: number): Node
 	local width = if min > -math.huge and max < math.huge then bytesFor(max - min) else nil
 	local put = if width then rawWriters[width] else nil
@@ -597,7 +597,7 @@ local booleanNode: Node = {
 	end,
 }
 
--- [u8 length] when max is 255 or less, else [u16 length], then the bytes; max is capped at 65535
+--- [u8 length] when max is 255 or less, else [u16 length], then the bytes; max is capped at 65535
 local function stringNode(min: number, max: number): Node
 	local longest = math.min(max, 0xFFFF)
 	local shortest = math.max(min, 0)
@@ -628,7 +628,7 @@ local function stringNode(min: number, max: number): Node
 	}
 end
 
--- one byte, the 1-based position in the list: "low|mid|high" packs "mid" as 2
+--- one byte, the 1-based position in the list: "low|mid|high" packs "mid" as 2
 local function choiceNode(spec: string, list: { string }): Node
 	assert(#list <= 255, `[RivueRemote] At most 255 choices in '{spec}'`)
 	local indexOf = {}

@@ -31,7 +31,7 @@ local function isFinite(n: number): boolean
 	return n == n and n ~= math.huge and n ~= -math.huge
 end
 
--- datatypes are userdata, so NaN hiding inside a Vector3 or CFrame would slip past the number check
+--- datatypes are userdata, so NaN hiding inside a Vector3 or CFrame would slip past the number check
 local function finiteComponents(value: any, kind: string): boolean
 	local parts: { number }
 	if kind == "Vector2" then
@@ -142,10 +142,10 @@ end
 
 export type ParsedSpec = { name: string, optional: boolean, min: number, max: number, step: number? }
 
--- spec  ::= name ["?"] [range] ["step" n]
--- range ::= [min] ".." [max]
--- e.g. "integer 1..100", "string ..32", "Vector3? -500..500", "number -10..10 step 0.5"
--- a missing end of the range means -inf or +inf; a step needs both ends
+--- spec  ::= name ["?"] [range] ["step" n]
+--- range ::= [min] ".." [max]
+--- e.g. "integer 1..100", "string ..32", "Vector3? -500..500", "number -10..10 step 0.5"
+--- a missing end of the range means -inf or +inf; a step needs both ends
 function validate.parseSpec(spec: string): ParsedSpec
 	local name, rest = string.match(spec, "^(%S+)%s*(.*)$")
 	assert(name, "[RivueRemote] Empty schema type")
@@ -165,7 +165,7 @@ local function inRange(n: number, min: number, max: number): boolean
 	return n >= min and n <= max
 end
 
--- "Part in Workspace.Map" -> "Part", { "Workspace", "Map" }; the first segment is a service name
+--- "Part in Workspace.Map" -> "Part", { "Workspace", "Map" }; the first segment is a service name
 function validate.parseLocation(spec: string): (string, { string }?)
 	local typePart, path = string.match(spec, "^(.-)%s+in%s+(%S+)$")
 	if not typePart then

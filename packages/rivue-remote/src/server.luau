@@ -103,9 +103,9 @@ local function warnThrottled(key: string, message: string)
 	warn(message)
 end
 
--- a token bucket (https://en.wikipedia.org/wiki/Token_bucket) holding up to `rate` tokens and
--- refilling at `rate` a second, so a burst of `rate` calls goes through and after that one call
--- every 1/rate s; with rate 30, 35 calls in an instant pass 30 and refuse 5
+--- a token bucket (https://en.wikipedia.org/wiki/Token_bucket) holding up to `rate` tokens and
+--- refilling at `rate` a second, so a burst of `rate` calls goes through and after that one call
+--- every 1/rate s; with rate 30, 35 calls in an instant pass 30 and refuse 5
 local function take(player: Player, key: unknown, rate: number, amount: number): boolean
 	local playerBuckets = buckets[player]
 	if not playerBuckets then
